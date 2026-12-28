@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drum Set Maker</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101215;color:#f4f6f8;font:14px Arial,"Noto Sans JP",sans-serif;--lime:#c3f86b;--line:#33373e;--muted:#a2a9b4}
+main,header{max-width:1190px;margin:auto;padding:0 28px}
+header,.row,button,.center{display:flex;align-items:center;gap:10px}
+header{height:78px;border-bottom:1px solid var(--line)}
+h1{font-size:23px;letter-spacing:-.8px}h2{font-size:19px;margin:0}
+small,.sub{color:var(--muted);font-size:12px;line-height:1.6}
+.logo{background:var(--lime);color:#121415;padding:7px;border-radius:10px}
+svg{flex:none;vertical-align:middle}
+button,select{color:inherit;background:#292d33;border:1px solid #393e46;border-radius:8px;padding:9px 13px;font:inherit;font-size:13px;cursor:pointer;justify-content:center;min-width:0}
+button:hover:enabled,select:hover{border-color:var(--lime);filter:brightness(1.12)}
+button:disabled{opacity:.36;cursor:default}
+.push{margin-left:auto}
+.primary{background:var(--lime);color:#151914;font-weight:bold;border-color:transparent}
+.clear{background:transparent}
+.sources{display:grid;grid-template-columns:1.45fr 1fr;gap:16px;margin-top:24px}
+section,article,dialog{background:#1b1e23;border:1px solid var(--line);border-radius:15px;padding:20px;min-width:0;color:inherit}
+.label{font:bold 11px monospace;letter-spacing:1.6px;color:var(--muted)}
+.label b{color:var(--lime);margin-right:9px}
+#drop{margin-top:15px;border:1px dashed #566348;background:#20261f;border-radius:10px;width:100%;min-height:140px;flex-direction:column;gap:6px;font-size:15px}
+#drop.drag{border-color:var(--lime);background:#314128}
+#drop svg,.green{color:var(--lime)}
+#library{display:flex;flex-direction:column;gap:17px}
+#folder{width:100%;margin-top:auto}
+#status{min-height:20px;color:var(--lime);font-size:13px;margin:10px 0}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:16px 0 30px}
+article{padding:17px;position:relative;overflow:hidden}
+.art{background:color-mix(in srgb,var(--c) 10%,#191b20);border-radius:10px;color:var(--c);padding:5px}
+h3{margin:0 0 2px;font-size:18px;letter-spacing:.2px}
+nav{display:flex;align-items:center;gap:8px;font:12px monospace;color:#bbc0ca}
+nav button{padding:6px}
+.slot{margin:15px 0 12px;padding:12px;background:#121418;border-radius:9px;min-height:94px}
+canvas{width:100%;height:44px;display:block;margin-top:5px}
+.empty{color:#8e96a3;justify-content:center;font-size:13px;height:68px;flex-direction:column}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.actions button{flex:1;padding:9px 4px;gap:6px}
+.actions button:nth-child(2):enabled{color:var(--c)}
+.guide{color:var(--c);margin:11px 0 0;font-size:12px;line-height:1.7}
+#loaded{margin-top:14px}
+#loaded canvas{height:62px;cursor:crosshair}
+#loaded select{padding:6px;max-width:47%}
+dialog{max-width:min(500px,90vw);line-height:1.8}
+dialog::backdrop{background:#000a}
+input[type=range]{accent-color:var(--lime);width:95px}
+[hidden]{display:none!important}
+@media(max-width:950px){#grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:700px){.sources,#grid{grid-template-columns:1fr}main,header{padding:0 12px}header{height:66px}h1{font-size:18px}.wide{display:none}button{padding:8px}section{padding:14px}}
+</style>
+<header><span class="logo" data-icon="wave"></span><h1>Drum Set Maker</h1>
+<button class="push clear" id="demo">デモを試す</button><button id="help" class="clear" aria-label="使い方"><span data-icon="help"></span><span class="wide">使い方</span></button></header>
+<main>
+<div class="sources">
+<section>
+<div class="row"><span class="label"><b>01</b>REFERENCE</span><small class="push">お手本の音源</small></div>
+<button id="drop"><span data-icon="upload"></span><strong>音源をドロップ</strong><small>またはクリックして選択</small><small>単音・ドラムループ　/　WAV・MP3・FLAC など</small></button>
+<input hidden id="file" type="file" accept="audio/*,.wav,.flac">
+<div hidden id="loaded">
+<div class="row"><strong id="filename" class="ellipsis"></strong><button style="flex:none" class="push" id="full">▶ 全体</button><button style="flex:none" id="replace">変更</button></div>
+<canvas id="wave" title="クリックで打点を選択"></canvas>
+<div class="row"><select id="hit" aria-label="打点"></select><select id="category" aria-label="楽器"></select><button id="listen" class="push">▶ 打点</button></div>
+</div>
+</section>
+<section id="library">
+<div class="row"><span class="label"><b>02</b>LIBRARY</span><small class="push">検索ルート</small></div>
+<div class="row"><span class="green" data-icon="folder"></span><div class="ellipsis"><strong id="root">フォルダ未選択</strong><div class="sub" id="count">サブフォルダ内の単音も検索します</div></div></div>
+<button class="primary" id="folder">検索フォルダを選択</button>
+<input type="file" hidden id="dir" webkitdirectory multiple>
+</section></div>
+<div id="status" role="status"></div>
+<div class="row"><h2>候補サンプル</h2><small class="wide"> / SAMPLE MATCHES</small><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop">■ 停止</button></div>
+<div id="grid"></div>
+<dialog id="info"><h2>使い方</h2>
+<p>① お手本をドロップ。ループは音の立ち上がりで区切ります。波形や打点一覧で選択し、楽器名を修正できます。同時に鳴る音は混ざったままです。</p>
+<p>② 単音ライブラリの親フォルダを選択。音源はブラウザ内で処理します。デモは合成したテスト音で両方を置き換えます。</p>
+<p>③ 各楽器の代表打点と候補を聴き比べます。別の打点を選ぶとその楽器の検索が更新されます。矢印で候補を切り替え、ファイル名をクリックすると相対パスをコピーできます。</p>
+<p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。調整ボタンで近似試聴できます。余韻の延長は手動調整です。点数は相対的な近さで、正解率ではありません。</p>
+<form method="dialog"><button class="primary push">閉じる</button></form></dialog>
+</main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const icons={
+wave:'M2 10v4M6 6v12M10 2v20M14 8v8M18 5v14M22 10v4',
+upload:'M12 16V3m-6 6 6-6 6 6M3 15v5h18v-5',
+folder:'M2 6Q2 4 4 4H10L13 7H22V19H2Z M2 10H22',
+help:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M9 9a3 3 0 1 1 4 3l-1 1v1m0 3v.1',
+volume:'M2 9h4l6-5v16l-6-5H2ZM16 8q4 4 0 8m3-11q7 7 0 14',
+left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
+tune:'M4 7h5m4 0h7M4 17h9m4 0h3M9 4v6h4V4ZM13 14v6h4v-6Z'
+}
+function icon(k,n=16){return '<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>'}
+document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon,e.dataset.icon==='upload'?30:21))
+const names=['Kick','Snare','Tom','Hi-Hat','Cymbal','Percussion']
+const jp=['バスドラム','スネア','タム','ハイハット','シンバル','パーカッション']
+const colors=['#bdf572','#ff9d74','#b7a0ff','#67dbd3','#ffd06c','#83baff']
+const drawings=[
+'<circle cx="25" cy="24" r="18"/><circle cx="25" cy="24" r="14"/><circle cx="31" cy="29" r="3"/><path d="M10 34 5 45m35-11 5 11M23 6q-14 0-17 13t8 20"/>',
+'<ellipse cx="25" cy="21" rx="20" ry="7"/><path d="M5 21v12a20 7 0 0 0 40 0V21M5 29a20 7 0 0 0 40 0M12 25v11m26-11v11M25 28v11M8 4l23 18M42 4 20 22"/>',
+'<ellipse cx="25" cy="12" rx="17" ry="6"/><path d="M8 12v25a17 6 0 0 0 34 0V12M8 33a17 6 0 0 0 34 0M14 17v11m22-11v11M25 18v13"/>',
+'<path d="M25 4v42M4 18Q25 5 46 18Q25 24 4 18ZM4 24Q25 31 46 24M4 24l7-2m35 2-7-2M16 46l9-9 9 9"/>',
+'<g transform="rotate(-15 25 20)"><ellipse cx="25" cy="20" rx="22" ry="6"/><path d="M18 17q7-13 14 0M25 11V5M9 20q15 5 31 0"/></g><path d="M25 26v19m-10 0 10-9 10 9"/>',
+'<path d="M6 12Q3 22 10 32l2 11h12l2-11q7-10 4-20M31 18q8-4 14 0 3 9-3 17l-1 8H30l-1-10M6 17q12 6 24 0M32 23q7 2 13-1M11 20v6m13-6v6"/><ellipse cx="18" cy="12" rx="12" ry="4"/>']
+// Fixed sample rate keeps frequency bins and timing comparable across files.
+const rate=24000, N=2048
+function spectrum(x,start){
+ const re=new Float64Array(N), im=new Float64Array(N)
+ for(let i=0;i<N;i++)re[i]=(x[start+i]||0)*Math.sin(Math.PI*i/N)
+ for(let i=1,j=0;i<N;i++){
+  let b=N>>1
+  while(j&b){j^=b;b>>=1}
+  j^=b
+  if(i<j)[re[i],re[j]]=[re[j],re[i]]
+ }
+ for(let len=2;len<=N;len*=2){
+  const a=Math.cos(-2*Math.PI/len),b=Math.sin(-2*Math.PI/len)
+  for(let i=0;i<N;i+=len){
+   let c=1,s=0
+   for(let j=i;j<i+len/2;j++){
+    const k=j+len/2,u=c*re[k]-s*im[k],v=s*re[k]+c*im[k]
+    re[k]=re[j]-u;im[k]=im[j]-v;re[j]+=u;im[j]+=v
+    const t=c*a-s*b;s=c*b+s*a;c=t
+   }
+  }
+ }
+ const bands=new Float32Array(60)
+ let sum=0,max=0,peak=0,bright=0,low=0
+ for(let i=2;i<N/2;i++){
+  const power=re[i]**2+im[i]**2,f=i*rate/N
+  if(power>max){max=power;peak=f}
+  sum+=power
+  if(f>3500)bright+=power
+  if(f<330)low+=power
+  const pos=6*Math.log2(f/20),k=Math.floor(pos)
+  bands[k]+=power*(1-pos+k);bands[k+1]+=power*(pos-k)
+ }
+ return {bands:bands.map(v=>Math.sqrt(v/(sum||1))),peak,bright:bright/sum,low:low/sum,tone:max/sum}
+}
+const patterns=[/kick|bass[ _-]?drum|\bbd\d*\b|バスドラ|キック/,/snare|\bsd\d*\b|スネア/,/tom|タム/,/hat|\b[oc]?hh\d*\b|ハット/,/cym|ride|crash|splash|china|シンバル/,/perc|clap|bongo|conga|cowbell|shaker|rim|tamb|clave|woodblock|パーカッション/]
+function classify(s,tail,name){
+ const hint=patterns.findIndex(p=>p.test(name.toLowerCase().replaceAll('_',' ')))
+ if(hint>=0)return hint
+ if(s.peak<=130&&s.low>.35)return 0
+ if(s.peak<=400&&s.low>.55&&s.tone>.12)return 2
+ if(s.bright>.48&&s.low<.07)return tail>.43?4:3
+ if(s.low>.08&&s.bright>.07||s.peak<320&&s.tone<.15)return 1
+ return 5
+}
+const step=120
+function envelope(x){
+ const env=new Float32Array(Math.ceil(x.length/step))
+ let max=0
+ for(let i=0;i<x.length;i+=step){
+  let power=0
+  for(let j=i;j<i+step&&j<x.length;j++)power+=x[j]*x[j]
+  max=Math.max(max,env[i/step]=Math.sqrt(power/step))
+ }
+ if(max<1e-6)throw Error('無音です')
+ return env.map(v=>v/max)
+}
+function onsets(env){
+ const starts=[]
+ let avg=0
+ for(let i=0;i<env.length;i++){
+  if(env[i]>.035&&env[i]>avg*2.1&&(!starts.length||i-starts.at(-1)>12))starts.push(i)
+  avg=.72*avg+.28*env[i]
+ }
+ return starts
+}
+function describe(x,env,start,end,name){
+ let top=start
+ for(let i=start+1;i<Math.min(end,start+30);i++)if(env[i]>env[top])top=i
+ let last=top
+ for(let i=top;i<end;i++)if(env[i]>env[top]*.08)last=i
+ const tail=(last-top+1)*.005,attack=(top-start)*.005
+ const spec=spectrum(x.subarray(0,end*step),start*step)
+ return {...spec,tail,attack,cat:classify(spec,tail,name),start:start*.005,end:Math.min(end*.005,x.length/rate)}
+}
+function compare(a,b){
+ let best=Infinity,match
+ for(let st=-6;st<=6;st++){
+  let dot=0
+  for(let i=0;i<60;i++){
+   const j=i-st/2,k=Math.floor(j)
+   dot+=a.bands[i]*((b.bands[k]||0)*(1-j+k)+(b.bands[k+1]||0)*(j-k))
+  }
+  const speed=2**(st/12),ratio=a.tail*speed/b.tail,fade=a.attack-b.attack/speed
+  const d=1-dot+.009*Math.abs(st)+.105*Math.abs(Math.log(ratio))+.75*Math.abs(fade)+.1*Math.abs(a.tone-b.tone)
+  if(d<best){best=d;match={b,st,speed,ratio,fade,score:Math.round(100*Math.exp(-1.8*d))}}
+ }
+ return match
+}
+let audio,master,playing,ref,hits=[],library=[],active=[],positions=[],results=[],sourceId=0,scanId=0,playId=0
+function init(){
+ if(!audio){
+  audio=new AudioContext()
+  master=audio.createGain();master.connect(audio.destination)
+  $('volume').oninput=()=>master.gain.value=+$('volume').value
+  $('volume').oninput()
+ }
+ return audio.resume()
+}
+function stop(){++playId;if(playing)playing.stop();playing=null}
+$('stop').onclick=stop
+const decoder=new OfflineAudioContext(1,1,rate)
+async function decode(file){
+ if(file.data)return file.data
+ const buf=await decoder.decodeAudioData(await file.arrayBuffer())
+ const mono=buf.getChannelData(0)
+ if(buf.numberOfChannels>1){
+  const right=buf.getChannelData(1)
+  for(let i=0;i<mono.length;i++)mono[i]=(mono[i]+right[i])/2
+ }
+ return mono
+}
+async function play(file,part,m){
+ stop()
+ const id=playId
+ try{
+  await init()
+  let buf
+  if(file.data){
+   const x=file.data
+   buf=audio.createBuffer(1,x.length,rate)
+   buf.copyToChannel(x,0)
+  }else buf=await audio.decodeAudioData(await file.arrayBuffer())
+  if(id!==playId)return
+  const offset=part?.start||0,limit=Math.min(part?.end??buf.duration,buf.duration)
+  const src=audio.createBufferSource(),gain=audio.createGain()
+  src.buffer=buf;src.playbackRate.value=m?.speed||1
+  let peak=0
+  for(let ch=0;ch<buf.numberOfChannels;ch++){
+   const data=buf.getChannelData(ch)
+   for(let i=Math.floor(offset*buf.sampleRate);i<Math.floor(limit*buf.sampleRate);i++)peak=Math.max(peak,Math.abs(data[i]))
+  }
+  const level=.85/(peak||1),t=audio.currentTime,dur=(limit-offset)/src.playbackRate.value
+  const attack=m?.fade>.008?Math.min(dur*.4,m.fade):.0003
+  const end=m?.ratio<.8?Math.min(dur,(m.b.attack+m.b.tail*m.ratio)/m.speed):dur
+  gain.gain.setValueAtTime(0,t)
+  gain.gain.linearRampToValueAtTime(level,t+Math.min(attack,end*.5))
+  gain.gain.setValueAtTime(level,t+Math.max(end*.5,end-(m?.ratio<.8?end*.55:.006)))
+  gain.gain.linearRampToValueAtTime(0,t+end)
+  src.connect(gain).connect(master);src.start(t,offset);src.stop(t+end);playing=src
+ }catch(e){statusText('試聴できませんでした。'+e.message)}
+}
+function waveform(canvas,x,color,part){
+ const ctx=canvas.getContext('2d'),w=canvas.width=720,h=canvas.height=112
+ if(part){ctx.fillStyle='#c3f86b24';ctx.fillRect(w*rate*part.start/x.length,0,w*rate*(part.end-part.start)/x.length,h)}
+ const bars=[]
+ for(let i=0;i<w;i+=4){
+  let p=0
+  for(let j=Math.floor(i*x.length/w);j<(i+4)*x.length/w;j++)p=Math.max(p,Math.abs(x[j]||0))
+  bars.push(p)
+ }
+ const max=Math.max(...bars)||1
+ ctx.fillStyle=color
+ bars.forEach((v,i)=>{const height=Math.max(2,v*104/max);ctx.fillRect(4*i,56-height/2,2.7,height)})
+}
+function statusText(msg){$('status').textContent=msg}
+function selectHit(i){
+ const h=hits[i]
+ active[h.cat]=h;positions[h.cat]=0
+ $('hit').value=i;$('category').value=h.cat
+ waveform($('wave'),ref.data,'#c3f86b',h)
+ rank(h.cat)
+}
+function setReference(file,x){
+ const env=envelope(x),starts=onsets(env)
+ if(!starts.length)throw Error('打点を検出できませんでした')
+ stop()
+ ref={name:file.name,data:x,file}
+ hits=starts.map((s,i)=>describe(x,env,s,starts[i+1]||env.length,starts.length===1?file.name:''))
+ active=[];positions=[];results=[]
+ hits.forEach(h=>active[h.cat]??=h)
+ $('loaded').hidden=false;$('drop').hidden=true;$('filename').textContent=file.name
+ updateOptions();selectHit(0);rankAll()
+ statusText(hits.length+' 打点を検出　·　楽器の判定は手動で変更できます')
+}
+function updateOptions(){
+ $('hit').replaceChildren(...hits.map((h,i)=>new Option((i+1)+'　'+h.start.toFixed(2)+'s　'+names[h.cat],i)))
+}
+$('category').replaceChildren(...jp.map((n,i)=>new Option(n,i)))
+$('category').onchange=()=>{
+ const i=+$('hit').value,h=hits[i],old=h.cat
+ h.cat=+$('category').value
+ active[old]=hits.find(v=>v.cat===old)
+ updateOptions();selectHit(i);rank(old)
+}
+$('hit').onchange=e=>selectHit(+e.target.value)
+$('wave').onclick=e=>selectHit(Math.max(0,hits.findLastIndex(h=>h.start<=e.offsetX/e.target.clientWidth*ref.data.length/rate)))
+$('listen').onclick=()=>play(ref.file,hits[+$('hit').value])
+$('full').onclick=()=>play(ref.file)
+function rankAll(){names.forEach((_,i)=>rank(i))}
+function rank(i){
+ const a=active[i]
+ positions[i]=0
+ results[i]=a?library.filter(b=>b.cat===i).map(b=>compare(a,b)).sort((a,b)=>b.score-a.score):[]
+ render(i)
+}
+function render(i){
+ const card=$('grid').children[i],list=results[i],index=positions[i],m=list[index],a=active[i]
+ card.style.setProperty('--c',colors[i])
+ card.innerHTML=`<div class="row"><svg class="art" width="53" height="53" viewBox="0 0 50 50" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${drawings[i]}</svg>
+ <div><h3>${names[i]}</h3><small>${jp[i]}</small></div>
+ <nav class="push"><button aria-label="前の候補">${icon('left')}</button>${list.length?index+1:0}/${list.length}<button aria-label="次の候補">${icon('right')}</button></nav></div>
+ <div class="slot">${m?'<div class="row"><button class="path ellipsis" style="display:block;padding:0;background:none;border:none"></button><b class="push" style="color:var(--c)">'+m.score+'点</b></div><canvas></canvas>':'<div class="row empty">'+icon('wave',23)+(!ref?'音源を待っています':!a?'該当する打点なし':!library.length?'検索フォルダを選択':'この楽器の候補なし')+'</div>'}</div>
+ <div class="row actions"><button>▶ 原音</button><button>▶ 候補</button><button>${icon('tune')} 調整</button></div>`
+ card.querySelectorAll('nav button').forEach((btn,j)=>{
+  btn.disabled=list.length<2
+  btn.onclick=()=>{stop();positions[i]=(index+(j?1:-1)+list.length)%list.length;render(i)}
+ })
+ const [original,candidate,tuned]=card.querySelectorAll('.actions button')
+ original.disabled=!a;candidate.disabled=tuned.disabled=!m
+ original.onclick=()=>play(ref.file,a)
+ if(!m)return
+ const b=m.b,path=card.querySelector('.path')
+ path.textContent=b.file.name;path.title=b.path+' （クリックでコピー）'
+ path.onclick=async()=>{try{await navigator.clipboard.writeText(b.path);statusText('コピーしました　'+b.path)}catch{prompt('相対パス',b.path)}}
+ waveform(card.querySelector('canvas'),b.preview,colors[i])
+ candidate.onclick=()=>play(b.file,b)
+ tuned.onclick=()=>play(b.file,b,m)
+ const hints=[]
+ if(m.st)hints.push('↕ Tune '+(m.st>0?'+':'')+m.st+' 半音')
+ if(Math.abs(m.fade)>.008)hints.push('◿ Attack '+(m.fade>0?'+'+Math.round(m.fade*1000)+' ms':'短く（手動）'))
+ if(m.ratio<.8||m.ratio>1.25)hints.push('◿ Decay '+Math.round(a.tail*1000)+' msへ'+(m.ratio>1?'延長（手動）':'短縮'))
+ tuned.disabled=!m.st&&m.ratio>=.8&&m.fade<=.008
+ const guide=document.createElement('div');guide.className='guide'
+ guide.textContent='原音 '+a.start.toFixed(2)+'s　'+(hints.join('　')||'✓ 調整不要の目安')
+ guide.title='Battery 3 調整の目安'
+ card.append(guide)
+}
+names.forEach(()=>$('grid').append(document.createElement('article')))
+rankAll()
+async function load(file){
+ if(!file)return
+ const id=++sourceId
+ statusText('お手本を解析中…')
+ try{
+  const x=await decode(file)
+  if(id===sourceId)setReference(file,x)
+ }catch(e){if(id===sourceId)statusText('音源を読み込めません。'+e.message)}
+}
+$('file').onchange=e=>load(e.target.files[0])
+$('drop').onclick=$('replace').onclick=()=>{$('file').value='';$('file').click()}
+document.ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')}
+document.ondragleave=()=>$('drop').classList.remove('drag')
+document.ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');load(e.dataTransfer.files[0])}
+$('folder').onclick=()=>{$('dir').value='';$('dir').click()}
+$('dir').onchange=e=>scan(Array.from(e.target.files))
+async function scan(files){
+ if(!files.length)return
+ const id=++scanId,items=[],root=files[0].webkitRelativePath?.split('/')[0]||'Demo Kit'
+ const audioFiles=files.filter(f=>/\.(wav|mp3|flac|ogg|opus|m4a|aac|aiff?|webm)$/i.test(f.name))
+ let failed=0
+ for(const [i,file] of audioFiles.entries()){
+  if(id!==scanId)return
+  $('count').textContent='解析中 '+(i+1)+' / '+audioFiles.length
+  try{
+   const x=await decode(file)
+   if(x.length>rate*15)throw Error('long')
+   const env=envelope(x),starts=onsets(env)
+   if(!starts.length||starts.slice(1).some(s=>Math.max(...env.slice(s,s+6))>.2))throw Error('loop')
+   const h=describe(x,env,starts[0],env.length,file.name)
+   items.push({...h,file,path:file.webkitRelativePath||file.name,preview:env.slice(starts[0])})
+  }catch{failed++}
+  if(i%25===0)await new Promise(r=>setTimeout(r,0))
+ }
+ if(id!==scanId)return
+ if(items.length){
+  library=items;$('root').textContent=root;$('folder').textContent='検索フォルダを変更'
+  rankAll()
+ }
+ $('count').textContent=library.length+' サンプル　·　'+failed+' 件除外'
+ statusText(items.length?(ref?'検索完了　·　◀ ▶ で候補を切り替え':'お手本の音源をドロップしてください'):'使用できる単音がありません。以前の選択を維持します。')
+}
+$('help').onclick=()=>$('info').showModal()
+// Deterministic synthetic one-shots for an offline walkthrough.
+function testHit(i,v){
+ let seed=43,phase=0,prev=0
+ const f=[65,186,151,6700,5100,780][i]*2**(v/12)
+ return Float32Array.from({length:rate},(_,j)=>{
+  const t=j/rate
+  seed=(seed*16807)%2147483647
+  const noise=seed/1073741824-1,high=(noise-prev)*.5
+  prev=noise
+  phase+=Math.PI*2*f/rate*(1+(i===0?2:.12)*Math.exp(-t*55))
+  const tone=Math.sin(phase)
+  return [tone,noise*.67+tone*.33,tone*.95+noise*.05,high,high+.08*tone,tone*.5+.45*Math.sin(phase*1.52)][i]*Math.exp(-t*[8,14,7,32,3,19][i]*(1+v*.07))
+ })
+}
+$('demo').onclick=()=>{
+ ++sourceId
+ const files=[]
+ for(let i=0;i<6;i++)for(const v of [2,-3,5])files.push({name:names[i]+'_'+(v+6)+'.wav',data:testHit(i,v)})
+ const data=new Float32Array(rate*6)
+ names.forEach((_,i)=>data.set(testHit(i,0),i*rate))
+ setReference({name:'Demo • 6 hits',data},data);scan(files)
+}
+</script>
+</html>
