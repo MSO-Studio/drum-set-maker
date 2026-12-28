@@ -31,11 +31,30 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
     page.set_default_timeout(5000)
     page.set_content((Path(__file__).resolve().parents[1] / 'index.html').read_text())
     page.click('#demo')
-    page.wait_for_function('results.every(r=>r.length===3)')
-    assert page.evaluate('hits.map(h=>h.cat)') == list(range(6))
+    page.wait_for_function('library.length===36 && !busy')
+    assert page.evaluate('hits.map(h=>h.slot)') == list(range(12))
+    assert page.evaluate('results.every((r,i)=>r[0].b.path===names[i]+"_6.wav")')
+    assert page.evaluate("slotFor({cat:0},'Drums/Floor Tom/sample.wav')===4")
+    assert page.evaluate("slotFor({cat:3},'Drums/Open Hats/001.wav')===6")
+    assert page.evaluate("slotFor({cat:4},'Drums/Ride 2/001.wav')===8")
+    assert page.evaluate('''()=>{
+      const b=results[1][0].b
+      const old=library
+      library=[{...b,cat:5,slot:11}]
+      rank(1)
+      const found=results[1].length===1
+      library=old
+      rank(1)
+      return found
+    }''')
+    page.select_option('#mode', 'single')
+
     page.select_option('#hit', '1')
     page.select_option('#category', '2')
     assert page.evaluate('active[2].start===1 && !active[1]')
+    page.get_by_role('button', name='選択中の打点を割り当て').click()
+    assert page.evaluate('active[1].start===1 && active[2].start===2')
+    page.select_option('#mode', 'auto')
     page.set_input_files('#dir', root / 'kit')
     page.wait_for_function('library.length===2')
     data = page.evaluate_handle("""bytes=>{

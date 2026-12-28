@@ -35,9 +35,10 @@ section,article,dialog{background:#1b1e23;border:1px solid var(--line);border-ra
 #grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:16px 0 30px}
 article{padding:17px;position:relative;overflow:hidden}
 .art{background:color-mix(in srgb,var(--c) 10%,#191b20);border-radius:10px;color:var(--c);padding:5px}
-h3{margin:0 0 2px;font-size:18px;letter-spacing:.2px}
-nav{display:flex;align-items:center;gap:8px;font:12px monospace;color:#bbc0ca}
-nav button{padding:6px}
+h3{margin:0 0 2px;font-size:clamp(14px,1.42vw,18px);letter-spacing:.2px}
+nav{display:flex;align-items:center;gap:4px;font:12px monospace;color:#bbc0ca}
+nav button{padding:5px}
+article>.row:first-child{flex-wrap:wrap}
 .slot{margin:15px 0 12px;padding:12px;background:#121418;border-radius:9px;min-height:94px}
 canvas{width:100%;height:44px;display:block;margin-top:5px}
 .empty{color:#8e96a3;justify-content:center;font-size:13px;height:68px;flex-direction:column}
@@ -85,9 +86,9 @@ input[type=range]{accent-color:var(--lime);width:95px}
 <div class="row"><h2>候補サンプル</h2><small class="wide"> / SAMPLE MATCHES</small><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop">■ 停止</button></div>
 <div id="grid"></div>
 <dialog id="info"><h2>使い方</h2>
-<p>① お手本をドロップ。ループは音の立ち上がりで区切ります。波形や打点一覧で選択し、楽器名を修正できます。同時に鳴る音は混ざったままです。</p>
+<p>① お手本をドロップ。ループは音の立ち上がりで区切ります。波形や打点一覧で選択し、楽器名を修正できます。同時に鳴る音は混ざったままです。空の枠では「選択中の打点を割り当て」で打点を移せます。ライドとクラッシュの番号は音色を区別するための目安です。</p>
 <p>② 単音ライブラリの親フォルダを選択。読み取り専用で開き、前回の検索先と解析結果をこのブラウザに保存します。「差分更新」で追加・変更・削除を確認します。デモは合成したテスト音で両方を置き換えます。</p>
-<p>③ 各楽器の代表打点と候補を聴き比べます。自動判定は8打点以上でステム解析になります。ステム解析では採用数を押すと代表打点に移動し、音色が2種類あればA/Bを選べます。選んだ打点だけで探すには「個別比較」に切り替えます。矢印で候補を切り替え、ファイル名をクリックすると相対パスをコピーできます。</p>
+<p>③ 各楽器の代表打点と候補を聴き比べます。「別枠候補」は分類が異なるサンプルです。自動判定は8打点以上でステム解析になります。ステム解析では採用数を押すと代表打点に移動し、音色が2種類あればA/Bを選べます。選んだ打点だけで探すには「個別比較」に切り替えます。矢印で候補を切り替え、ファイル名をクリックすると相対パスをコピーできます。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。調整ボタンで近似試聴できます。余韻の延長は手動調整です。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
 </main>
@@ -105,8 +106,10 @@ tune:'M4 7h5m4 0h7M4 17h9m4 0h3M9 4v6h4V4ZM13 14v6h4v-6Z'
 }
 function icon(k,n=16){return '<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>'}
 document.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon,e.dataset.icon==='upload'?30:21))
-const names=['Kick','Snare','Tom','Hi-Hat','Cymbal','Percussion']
-const jp=['バスドラム','スネア','タム','ハイハット','シンバル','パーカッション']
+// Slots describe the kit. The six feature families stay compatible with existing indexes.
+const names=['Kick','Snare','High Tom','Mid Tom','Floor Tom','Closed HH','Open HH','Ride 1','Ride 2','Crash 1','Crash 2','Percussion']
+const jp=['バスドラム','スネア','ハイタム','ミッドタム','フロアタム','クローズハット','オープンハット','ライド 1','ライド 2','クラッシュ 1','クラッシュ 2','パーカッション']
+const family=[0,1,2,2,2,3,3,4,4,4,4,5]
 const colors=['#bdf572','#ff9d74','#b7a0ff','#67dbd3','#ffd06c','#83baff']
 const drawings=[
 '<circle cx="25" cy="24" r="18"/><circle cx="25" cy="24" r="14"/><circle cx="31" cy="29" r="3"/><path d="M10 34 5 45m35-11 5 11M23 6q-14 0-17 13t8 20"/>',
@@ -151,10 +154,95 @@ function spectrum(x,start){
  return {bands:bands.map(v=>Math.sqrt(v/(sum||1))),peak,bright:bright/sum,low:low/sum,tone:max/sum}
 }
 const patterns=[/kick|bass[ _-]?drum|\bbd\d*\b|バスドラ|キック/,/snare|\bsd\d*\b|スネア/,/tom|タム/,/hat|\b[oc]?hh\d*\b|ハット/,/cym|ride|crash|splash|china|シンバル/,/perc|clap|bongo|conga|cowbell|shaker|rim|tamb|clave|woodblock|パーカッション/]
+function namedSlot(text){
+ const n=text.normalize('NFKC').replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().replace(/[_-]/g,' ')
+ if(/ride|ライド|\brd\d*\b/.test(n))return /(?:ride|ライド|\brd)\s*0?2\b/.test(n)?8:7
+ if(/crash|クラッシュ|splash|china|\bcr\d*\b/.test(n))return /(?:crash|クラッシュ|\bcr)\s*0?2\b/.test(n)?10:9
+ if(/hat|ハット|\b[co]?hh\d*\b|\b[co]h\d*\b/.test(n)){
+  if(/open|オープン|\bohh?\d*\b/.test(n))return 6
+  if(/clos|shut|クローズ|\bchh?\d*\b/.test(n))return 5
+ }
+ if(/tom|タム/.test(n)){
+  if(/floor|low|フロア|ロー|tom\s*0?3\b/.test(n))return 4
+  if(/mid|ミッド|ミドル|tom\s*0?2\b/.test(n))return 3
+  if(/high|\bhi\b|ハイ|tom\s*0?1\b/.test(n))return 2
+ }
+ const hint=patterns.findIndex(p=>p.test(n))
+ return [0,1,-1,-1,-1,11][hint]??-1
+}
+function slotFor(h,path=''){
+ const parts=path.split('/').reverse()
+ for(const part of parts){
+  const slot=namedSlot(part)
+  if(slot>=0)return slot
+  if(/tom|タム/i.test(part))return tomSlot(h.peak)
+  if(/hat|ハット|\bhh\b/i.test(part))return h.tail<.22?5:6
+ }
+ if(h.cat===2||h.cat===0&&h.peak>=95&&h.tone>.36&&h.tail>.24)return tomSlot(h.peak)
+ if(h.cat===3||h.cat===4){
+  // A narrow high-frequency peak suggests the ping of a ride.
+  if(h.tail>.18&&h.tone>.025&&h.peak>1000)return 7
+  return h.tail<.22?5:h.tail<.54?6:9
+ }
+ return [0,1,3,5,9,11][h.cat]
+}
+function tomSlot(peak){return peak>=175?2:peak>=130?3:4}
+function assignSlots(hits,fileName){
+ for(const h of hits){
+  h.slot=slotFor(h,hits.length===1?fileName:'')
+  h.cat=family[h.slot]
+ }
+ // Split unnamed cymbals only when two distinct spectral groups are present.
+ if(hits.length>1)for(const slot of [7,9]){
+  const pool=hits.filter(h=>h.slot===slot)
+  if(pool.length<2)continue
+  const first=pool[0]
+  const other=pool.reduce((a,b)=>distance(first,a)>distance(first,b)?a:b)
+  if(distance(first,other)<.16)continue
+  const second=pool.filter(h=>distance(h,other)<distance(h,first))
+  if(Math.min(second.length,pool.length-second.length)<Math.ceil(pool.length*.12))continue
+  for(const h of second)h.slot=slot+1
+ }
+}
+// Compare the decay shape at physical time offsets, even with the old cached previews.
+const envelopeTimes=[.015,.035,.07,.13,.24,.42]
+function contour(preview,duration){
+ let peak=1e-9
+ for(const amplitude of preview)peak=Math.max(peak,amplitude)
+ return envelopeTimes.map(t=>{
+  const lo=Math.floor(t*.75*preview.length/duration)
+  const hi=Math.min(preview.length,Math.ceil(t*1.25*preview.length/duration))
+  let value=0
+  for(let j=lo;j<hi;j++)value=Math.max(value,preview[j])
+  return value/peak
+ })
+}
+function sampleInfo(b){
+ if(b.slot===undefined)b.slot=slotFor(b,b.path)
+ if(!b.curve)b.curve=contour(b.preview,b.end-b.start)
+ return b
+}
+function suitability(a,b){
+ const same=a.slot===b.slot
+ const related=family[b.slot]===a.cat
+ const fallback=b.cat===a.cat
+ // Ride and crash numbers indicate order of appearance, not a fixed tuning.
+ const sameCymbal=related&&a.cat===4&&(a.slot<9)===(b.slot<9)
+ let penalty=.14
+ if(same||sameCymbal)penalty=0
+ else if(related)penalty=.045
+ else if(fallback)penalty=.07
+ let shape=0,n=0
+ for(const [i,t] of envelopeTimes.entries()){
+  if((a.clipped||a.uncertain)&&t>a.end-a.start)break
+  shape+=Math.abs(a.curve[i]-b.curve[i]);n++
+ }
+ return penalty+.13*shape/(n||1)
+}
 function classify(s,tail,name){
  const hint=patterns.findIndex(p=>p.test(name.toLowerCase().replaceAll('_',' ')))
  if(hint>=0)return hint
- if(s.peak<=130&&s.low>.35)return 0
+ if(s.peak<=130&&s.low>.35)return s.peak>=95&&s.tone>.36&&tail>.24?2:0
  if(s.peak<=400&&s.low>.55&&s.tone>.12)return 2
  if(s.bright>.48&&s.low<.07)return tail>.43?4:3
  if(s.low>.08&&s.bright>.07||s.peak<320&&s.tone<.15)return 1
@@ -192,7 +280,7 @@ function describe(x,env,start,end,name){
 }
 // Six bands of interest are represented by per-instrument frequency weights.
 // Keep the existing library features so a stem search needs no re-indexing.
-const weights=names.map((_,cat)=>Float32Array.from({length:60},(_,i)=>{
+const weights=colors.map((_,cat)=>Float32Array.from({length:60},(_,i)=>{
  const hz=20*2**(i/6)
  return [hz<160?2.5:hz>4500?.22:.65,
          hz<110?.15:hz<400?2:hz>1800?1.3:.85,
@@ -231,6 +319,7 @@ function profile(group){
  const representative=kept.reduce((a,b)=>distance(target,b)+.19*b.bleed<distance(target,a)+.19*a.bleed?b:a)
  const complete=kept.filter(h=>!h.clipped)
  return {...representative,...target,stem:true,used:kept.length,total:group.length,
+  curve:envelopeTimes.map((_,i)=>median(kept.map(h=>h.curve[i]))),
   tone:median(kept.map(h=>h.tone)),attack:median(kept.map(h=>h.attack)),
   tail:median((complete.length?complete:kept).map(h=>h.tail)),uncertain:!complete.length}
 }
@@ -255,8 +344,8 @@ function groupHits(group){
 let groups=[],stem=false
 function rebuild(){
  stem=$('mode').value==='stem'||($('mode').value==='auto'&&hits.length>=8)
- groups=names.map((_,i)=>stem?groupHits(hits.filter(h=>h.cat===i)):[])
- active=names.map((_,i)=>stem?groups[i][0]:hits.find(h=>h.cat===i))
+ groups=names.map((_,i)=>stem?groupHits(hits.filter(h=>h.slot===i)):[])
+ active=names.map((_,i)=>stem?groups[i][0]:hits.find(h=>h.slot===i))
  $('summary').textContent=hits.length+' 打点 · '+(stem?'ステム解析':'個別比較')
  rankAll()
 }
@@ -266,22 +355,23 @@ $('mode').onchange=()=>{
  if(!stem)selectHit(+$('hit').value)
 }
 function compare(a,b){
- const w=a.stem?weights[a.cat]:null
- const decayWeight=a.uncertain?.018:w?[.085,.07,.09,.15,.13,.08][a.cat]:.105
+ const adjustment=suitability(a,b)
+ const w=weights[a.cat]
+ const decayWeight=a.uncertain?.018:[.085,.07,.09,.15,.13,.08][a.cat]
  let best=Infinity,match
  for(let st=-6;st<=6;st++){
   let dot=0,aa=0,bb=0
   for(let i=0;i<60;i++){
    const j=i-st/2,k=Math.floor(j)
    const x=a.bands[i],y=(b.bands[k]||0)*(1-j+k)+(b.bands[k+1]||0)*(j-k)
-   if(w){
-    dot+=w[i]*x*y;aa+=w[i]*x*x;bb+=w[i]*y*y
-   }else dot+=x*y
+   dot+=w[i]*x*y;aa+=w[i]*x*x;bb+=w[i]*y*y
   }
-  if(w)dot/=Math.sqrt(aa*bb||1)
+  dot/=Math.sqrt(aa*bb||1)
   const speed=2**(st/12),ratio=a.uncertain?Math.min(1.15,Math.max(.9,a.tail*speed/b.tail)):a.tail*speed/b.tail,fade=a.attack-b.attack/speed
-  const d=1-dot+.009*Math.abs(st)+decayWeight*Math.abs(Math.log(ratio))+.75*Math.abs(fade)+.1*Math.abs(a.tone-b.tone)
-  if(d<best){best=d;match={b,st,speed,ratio,fade,score:Math.round(100*Math.exp(-1.8*d))}}
+  const pitched=(a.cat===0||a.cat===2)&&a.peak&&b.peak
+  const pitch=pitched ? .13*Math.min(1,Math.abs(Math.log2(a.peak/(b.peak*speed)))) : 0
+  const d=adjustment+pitch+1-dot+.014*Math.abs(st)+decayWeight*Math.abs(Math.log(ratio))+.75*Math.abs(fade)+.1*Math.abs(a.tone-b.tone)
+  if(d<best){best=d;match={b,st,speed,ratio,fade,cost:d,score:Math.round(100*Math.exp(-1.8*d))}}
  }
  return match
 }
@@ -373,10 +463,10 @@ function waveform(canvas,x,color,part){
 function statusText(msg){$('status').textContent=msg}
 function selectHit(i){
  const h=hits[i]
- if(!stem)active[h.cat]=h
- $('hit').value=i;$('category').value=h.cat
+ if(!stem)active[h.slot]=h
+ $('hit').value=i;$('category').value=h.slot
  waveform($('wave'),ref.data,'#c3f86b',h)
- if(!stem)rank(h.cat)
+ if(!stem)rank(h.slot)
 }
 function setReference(file,x){
  const env=envelope(x),starts=onsets(env)
@@ -387,23 +477,26 @@ function setReference(file,x){
   const end=starts[i+1]||env.length
   const h=describe(x,env,s,end,starts.length===1?file.name:'')
   const peak=Math.max(...env.slice(s,Math.min(end,s+30)))
+  h.curve=contour(env.subarray(s,end),h.end-h.start)
   h.bleed=Math.min(1,(env[s-1]||0)/(peak||1))
   h.clipped=!!starts[i+1]&&env[end-1]>peak*.12
   return h
  })
+ assignSlots(hits,file.name)
  $('loaded').hidden=false;$('drop').hidden=true;$('filename').textContent=file.name
  updateOptions();rebuild();selectHit(0)
  statusText(hits.length+' 打点を検出　·　楽器の判定は手動で変更できます')
 }
 function updateOptions(){
- $('hit').replaceChildren(...hits.map((h,i)=>new Option((i+1)+'　'+h.start.toFixed(2)+'s　'+names[h.cat],i)))
+ $('hit').replaceChildren(...hits.map((h,i)=>new Option((i+1)+'　'+h.start.toFixed(2)+'s　'+names[h.slot],i)))
 }
 $('category').replaceChildren(...jp.map((n,i)=>new Option(n,i)))
 $('category').onchange=()=>{
- const i=+$('hit').value,h=hits[i],old=h.cat
- h.cat=+$('category').value
+ const i=+$('hit').value,h=hits[i],old=h.slot
+ h.slot=+$('category').value
+ h.cat=family[h.slot]
  if(stem){updateOptions();rebuild();selectHit(i);return}
- active[old]=hits.find(v=>v.cat===old)
+ active[old]=hits.find(v=>v.slot===old)
  updateOptions();selectHit(i);rank(old)
 }
 $('hit').onchange=e=>selectHit(+e.target.value)
@@ -414,13 +507,23 @@ function rankAll(){names.forEach((_,i)=>rank(i))}
 function rank(i){
  const a=active[i]
  positions[i]=0
- results[i]=a?library.filter(b=>b.cat===i).map(b=>compare(a,b)).sort((a,b)=>b.score-a.score):[]
+ results[i]=[]
+ if(a){
+  for(const b of library){
+   sampleInfo(b)
+   const related=family[b.slot]===a.cat||b.cat===a.cat
+   // Rescue very close sounds whose file name or inferred family was misleading.
+   if(!related&&distance(a,b)>.13)continue
+   results[i].push(compare(a,b))
+  }
+  results[i].sort((x,y)=>x.cost-y.cost)
+ }
  render(i)
 }
 function render(i){
  const card=$('grid').children[i],list=results[i],index=positions[i],m=list[index],a=active[i]
- card.style.setProperty('--c',colors[i])
- card.innerHTML=`<div class="row"><svg class="art" width="53" height="53" viewBox="0 0 50 50" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${drawings[i]}</svg>
+ card.style.setProperty('--c',colors[family[i]])
+ card.innerHTML=`<div class="row"><svg class="art" width="53" height="53" viewBox="0 0 50 50" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${drawings[family[i]]}</svg>
  <div><h3>${names[i]}</h3><small>${jp[i]}</small></div>
  <nav class="push"><button aria-label="前の候補">${icon('left')}</button>${list.length?index+1:0}/${list.length}<button aria-label="次の候補">${icon('right')}</button></nav></div>
  <div class="slot">${m?'<div class="row"><button class="path ellipsis" style="display:block;padding:0;background:none;border:none"></button><b class="push" style="color:var(--c)">'+m.score+'点</b></div><canvas></canvas>':'<div class="row empty">'+icon('wave',23)+(!ref?'音源を待っています':!a?'該当する打点なし':!library.length?'検索フォルダを選択':'この楽器の候補なし')+'</div>'}</div>
@@ -449,11 +552,18 @@ function render(i){
   line.append(link)
   card.append(line)
  }
+ if(!a&&ref){
+  const slot=card.querySelector('.empty')
+  const assign=document.createElement('button')
+  assign.textContent='選択中の打点を割り当て'
+  assign.onclick=()=>{$('category').value=i;$('category').onchange()}
+  slot.replaceChildren('該当する打点なし',assign)
+ }
  if(!m)return
  const b=m.b,path=card.querySelector('.path')
  path.textContent=b.file.name;path.title=b.path+' （クリックでコピー）'
  path.onclick=async()=>{try{await navigator.clipboard.writeText(b.path);statusText('コピーしました　'+b.path)}catch{prompt('相対パス',b.path)}}
- waveform(card.querySelector('canvas'),b.preview,colors[i])
+ waveform(card.querySelector('canvas'),b.preview,colors[family[i]])
  candidate.onclick=()=>play(b.file,b)
  tuned.onclick=()=>play(b.file,b,m)
  const hints=[]
@@ -463,6 +573,7 @@ function render(i){
  tuned.disabled=!m.st&&m.ratio>=.8&&m.fade<=.008
  const guide=document.createElement('div');guide.className='guide'
  guide.textContent='原音 '+a.start.toFixed(2)+'s　'+(hints.join('　')||'✓ 調整不要の目安')
+ if(b.slot!==i)guide.textContent+='　別枠候補（'+names[b.slot]+'）'
  if(a.uncertain)guide.textContent+='　余韻は判定保留'
  guide.title='Battery 3 調整の目安'
  card.append(guide)
@@ -521,7 +632,7 @@ function controls(lock){
  $('refresh').title=rootHandle?'検索先　'+rootHandle.name:''
  $('cancel').hidden=true
  $('folder').classList.toggle('primary',!rootHandle)
- $('folder').textContent=direct?(rootHandle?'変更':'検索フォルダを選択'):'フォルダを一時選択（保存なし）'
+ $('folder').textContent=direct?(rootHandle?'検索先を変更':'検索フォルダを選択'):'フォルダを一時選択（保存なし）'
 }
 async function restore(){
  if(!direct){
@@ -744,13 +855,22 @@ function testHit(i,v){
   return [tone,noise*.67+tone*.33,tone*.95+noise*.05,high,high+.08*tone,tone*.5+.45*Math.sin(phase*1.52)][i]*Math.exp(-t*[8,14,7,32,3,19][i]*(1+v*.07))
  })
 }
+function kitHit(slot,v){
+ const type=family[slot]
+ if(type===2)return testHit(type,v+[6,0,-5][slot-2])
+ if(slot===6)return testHit(3,v).map((x,i)=>x*Math.exp(24*i/rate))
+ if(slot===7||slot===8)return testHit(4,v).map((x,i)=>.65*x+.28*Math.sin(2*Math.PI*(slot===7?2800:4200)*2**(v/12)*i/rate)*Math.exp(-4*i/rate))
+ if(slot===10)return testHit(4,v).map((x,i,a)=>.5*x+(a[i-1]||0)+.5*(a[i-2]||0))
+ return testHit(type,v)
+}
 $('demo').onclick=()=>{
  ++sourceId
- const files=[]
- for(let i=0;i<6;i++)for(const v of [2,-3,5])files.push({name:names[i]+'_'+(v+6)+'.wav',data:testHit(i,v)})
- const data=new Float32Array(rate*6)
- names.forEach((_,i)=>data.set(testHit(i,0),i*rate))
- setReference({name:'Demo • 6 hits',data},data);scan(null,files,'Demo Kit')
+ const files=[],data=new Float32Array(rate*names.length)
+ names.forEach((name,i)=>{
+  for(const v of [0,-3,5])files.push({name:name+'_'+(v+6)+'.wav',data:kitHit(i,v)})
+  data.set(kitHit(i,0),i*rate)
+ })
+ setReference({name:'Demo • 12 hits',data},data);scan(null,files,'Demo Kit')
 }
 </script>
 </html>
