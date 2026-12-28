@@ -60,12 +60,12 @@ input[type=range]{accent-color:var(--lime);width:95px}
 <main>
 <div class="sources">
 <section>
-<div class="row"><span class="label"><b>01</b>REFERENCE</span><small class="push">お手本の音源</small></div>
-<button id="drop"><span data-icon="upload"></span><strong>音源をドロップ</strong><small>またはクリックして選択</small><small>単音・ドラムループ　/　WAV・MP3・FLAC など</small></button>
+<div class="row"><span class="label"><b>01</b>REFERENCE</span><small class="push"><select class="push" id="mode" aria-label="解析モード"><option value="auto">自動判定</option><option value="stem">ステム解析</option><option value="single">個別比較</option></select></div>
+<button id="drop"><span data-icon="upload"></span><strong>音源をドロップ</strong><small>またはクリックして選択</small><small>単音・ループ・ドラムステム　/　WAV・MP3・FLAC など</small></button>
 <input hidden id="file" type="file" accept="audio/*,.wav,.flac">
 <div hidden id="loaded">
 <div class="row"><strong id="filename" class="ellipsis"></strong><button style="flex:none" class="push" id="full">▶ 全体</button><button style="flex:none" id="replace">変更</button></div>
-<canvas id="wave" title="クリックで打点を選択"></canvas>
+<small class="green" id="summary"></small><canvas id="wave" title="クリックで打点を選択"></canvas>
 <div class="row"><select id="hit" aria-label="打点"></select><select id="category" aria-label="楽器"></select><button id="listen" class="push">▶ 打点</button></div>
 </div>
 </section>
@@ -86,8 +86,8 @@ input[type=range]{accent-color:var(--lime);width:95px}
 <div id="grid"></div>
 <dialog id="info"><h2>使い方</h2>
 <p>① お手本をドロップ。ループは音の立ち上がりで区切ります。波形や打点一覧で選択し、楽器名を修正できます。同時に鳴る音は混ざったままです。</p>
-<p>② 単音ライブラリの親フォルダを選択。読み取り専用で開き、前回の検索先と解析結果をこのブラウザに保存します。起動時や「差分更新」で追加・変更・削除を確認します。デモは合成したテスト音で両方を置き換えます。</p>
-<p>③ 各楽器の代表打点と候補を聴き比べます。別の打点を選ぶとその楽器の検索が更新されます。矢印で候補を切り替え、ファイル名をクリックすると相対パスをコピーできます。</p>
+<p>② 単音ライブラリの親フォルダを選択。読み取り専用で開き、前回の検索先と解析結果をこのブラウザに保存します。「差分更新」で追加・変更・削除を確認します。デモは合成したテスト音で両方を置き換えます。</p>
+<p>③ 各楽器の代表打点と候補を聴き比べます。自動判定は8打点以上でステム解析になります。ステム解析では採用数を押すと代表打点に移動し、音色が2種類あればA/Bを選べます。選んだ打点だけで探すには「個別比較」に切り替えます。矢印で候補を切り替え、ファイル名をクリックすると相対パスをコピーできます。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。調整ボタンで近似試聴できます。余韻の延長は手動調整です。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
 </main>
@@ -190,16 +190,97 @@ function describe(x,env,start,end,name){
  const spec=spectrum(x.subarray(0,end*step),start*step)
  return {...spec,tail,attack,cat:classify(spec,tail,name),start:start*.005,end:Math.min(end*.005,x.length/rate)}
 }
+// Six bands of interest are represented by per-instrument frequency weights.
+// Keep the existing library features so a stem search needs no re-indexing.
+const weights=names.map((_,cat)=>Float32Array.from({length:60},(_,i)=>{
+ const hz=20*2**(i/6)
+ return [hz<160?2.5:hz>4500?.22:.65,
+         hz<110?.15:hz<400?2:hz>1800?1.3:.85,
+         hz<80?.35:hz<650?2.4:.45,
+         hz<1800?.15:hz>5000?2:1,
+         hz<650?.15:hz>2800?1.6:1,
+         hz<100?.4:1][cat]
+}))
+function median(values){
+ values.sort((a,b)=>a-b)
+ const mid=values.length>>1
+ return (values[mid]+values[(values.length-1)>>1])/2
+}
+function distance(a,b){
+ let ab=0,aa=0,bb=0
+ const w=weights[a.cat]
+ for(let i=0;i<60;i++){
+  const x=a.bands[i],y=b.bands[i]
+  ab+=w[i]*x*y;aa+=w[i]*x*x;bb+=w[i]*y*y
+ }
+ return 1-ab/Math.sqrt(aa*bb||1)
+}
+function center(group){
+ const bands=Float32Array.from({length:60},(_,i)=>median(group.map(h=>h.bands[i])))
+ const norm=Math.hypot(...bands)
+ if(!norm)return group[0]
+ return {cat:group[0].cat,bands:bands.map(v=>v/norm)}
+}
+function profile(group){
+ const base=center(group)
+ const ranked=group.map(h=>({h,d:distance(base,h)+.19*h.bleed+.08*h.clipped}))
+ ranked.sort((a,b)=>a.d-b.d)
+ // Trim atypical spectra, spill from the previous hit, and truncated tails.
+ const kept=ranked.slice(0,Math.max(1,Math.ceil(group.length*.75))).map(r=>r.h)
+ const target=center(kept)
+ const representative=kept.reduce((a,b)=>distance(target,b)+.19*b.bleed<distance(target,a)+.19*a.bleed?b:a)
+ const complete=kept.filter(h=>!h.clipped)
+ return {...representative,...target,stem:true,used:kept.length,total:group.length,
+  tone:median(kept.map(h=>h.tone)),attack:median(kept.map(h=>h.attack)),
+  tail:median((complete.length?complete:kept).map(h=>h.tail)),uncertain:!complete.length}
+}
+function groupHits(group){
+ if(!group.length)return []
+ if(group.length<6)return [profile(group)]
+ // Fit two timbres only when both recur and the split improves cohesion.
+ const base=center(group)
+ let left=base,right=group.reduce((a,b)=>distance(base,b)>distance(base,a)?b:a)
+ let a,b
+ for(let pass=0;pass<4;pass++){
+  a=[];b=[]
+  for(const h of group)(distance(h,left)<=distance(h,right)?a:b).push(h)
+  if(Math.min(a.length,b.length)<Math.max(3,group.length*.12))return [profile(group)]
+  left=center(a);right=center(b)
+ }
+ const spread=group.reduce((sum,h)=>sum+distance(base,h),0)
+ const residual=group.reduce((sum,h)=>sum+Math.min(distance(left,h),distance(right,h)),0)
+ if(distance(left,right)<.14||residual>.6*spread)return [profile(group)]
+ return [a,b].sort((x,y)=>y.length-x.length).map(profile)
+}
+let groups=[],stem=false
+function rebuild(){
+ stem=$('mode').value==='stem'||($('mode').value==='auto'&&hits.length>=8)
+ groups=names.map((_,i)=>stem?groupHits(hits.filter(h=>h.cat===i)):[])
+ active=names.map((_,i)=>stem?groups[i][0]:hits.find(h=>h.cat===i))
+ $('summary').textContent=hits.length+' 打点 · '+(stem?'ステム解析':'個別比較')
+ rankAll()
+}
+$('mode').onchange=()=>{
+ if(!ref)return
+ rebuild()
+ if(!stem)selectHit(+$('hit').value)
+}
 function compare(a,b){
+ const w=a.stem?weights[a.cat]:null
+ const decayWeight=a.uncertain?.018:w?[.085,.07,.09,.15,.13,.08][a.cat]:.105
  let best=Infinity,match
  for(let st=-6;st<=6;st++){
-  let dot=0
+  let dot=0,aa=0,bb=0
   for(let i=0;i<60;i++){
    const j=i-st/2,k=Math.floor(j)
-   dot+=a.bands[i]*((b.bands[k]||0)*(1-j+k)+(b.bands[k+1]||0)*(j-k))
+   const x=a.bands[i],y=(b.bands[k]||0)*(1-j+k)+(b.bands[k+1]||0)*(j-k)
+   if(w){
+    dot+=w[i]*x*y;aa+=w[i]*x*x;bb+=w[i]*y*y
+   }else dot+=x*y
   }
-  const speed=2**(st/12),ratio=a.tail*speed/b.tail,fade=a.attack-b.attack/speed
-  const d=1-dot+.009*Math.abs(st)+.105*Math.abs(Math.log(ratio))+.75*Math.abs(fade)+.1*Math.abs(a.tone-b.tone)
+  if(w)dot/=Math.sqrt(aa*bb||1)
+  const speed=2**(st/12),ratio=a.uncertain?Math.min(1.15,Math.max(.9,a.tail*speed/b.tail)):a.tail*speed/b.tail,fade=a.attack-b.attack/speed
+  const d=1-dot+.009*Math.abs(st)+decayWeight*Math.abs(Math.log(ratio))+.75*Math.abs(fade)+.1*Math.abs(a.tone-b.tone)
   if(d<best){best=d;match={b,st,speed,ratio,fade,score:Math.round(100*Math.exp(-1.8*d))}}
  }
  return match
@@ -227,16 +308,35 @@ async function decode(file){
  }
  return mono
 }
+async function resolveSample(file){
+ if(!file.cached)return file
+ let dir=file.root
+ if(await dir.requestPermission({mode:'read'})!=='granted')throw Error('フォルダの読み取りを許可してください')
+ try{
+  for(const folder of file.folders)dir=await dir.getDirectoryHandle(folder)
+  const sample=await (await dir.getFileHandle(file.name)).getFile()
+  if(sample.size!==file.size||sample.lastModified!==file.lastModified)throw Error()
+  return sample
+ }catch{throw Error('音源が変更・移動された可能性があります。「差分更新」を押してください')}
+}
 async function play(file,part,m){
  stop()
  const id=playId
  try{
-  await init()
+  const ready=init()
+  file=await resolveSample(file)
+  await ready
+  if(id!==playId)return
   let buf
   if(file.data){
    const x=file.data
    buf=audio.createBuffer(1,x.length,rate)
    buf.copyToChannel(x,0)
+  }else if(ref?.file===file){
+   // Reuse a single decode while auditioning hits from a long stem.
+   const current=ref
+   current.buffer??=file.arrayBuffer().then(bytes=>audio.decodeAudioData(bytes)).catch(e=>{current.buffer=null;throw e})
+   buf=await current.buffer
   }else buf=await audio.decodeAudioData(await file.arrayBuffer())
   if(id!==playId)return
   const offset=part?.start||0,limit=Math.min(part?.end??buf.duration,buf.duration)
@@ -273,21 +373,26 @@ function waveform(canvas,x,color,part){
 function statusText(msg){$('status').textContent=msg}
 function selectHit(i){
  const h=hits[i]
- active[h.cat]=h;positions[h.cat]=0
+ if(!stem)active[h.cat]=h
  $('hit').value=i;$('category').value=h.cat
  waveform($('wave'),ref.data,'#c3f86b',h)
- rank(h.cat)
+ if(!stem)rank(h.cat)
 }
 function setReference(file,x){
  const env=envelope(x),starts=onsets(env)
  if(!starts.length)throw Error('打点を検出できませんでした')
  stop()
  ref={name:file.name,data:x,file}
- hits=starts.map((s,i)=>describe(x,env,s,starts[i+1]||env.length,starts.length===1?file.name:''))
- active=[];positions=[];results=[]
- hits.forEach(h=>active[h.cat]??=h)
+ hits=starts.map((s,i)=>{
+  const end=starts[i+1]||env.length
+  const h=describe(x,env,s,end,starts.length===1?file.name:'')
+  const peak=Math.max(...env.slice(s,Math.min(end,s+30)))
+  h.bleed=Math.min(1,(env[s-1]||0)/(peak||1))
+  h.clipped=!!starts[i+1]&&env[end-1]>peak*.12
+  return h
+ })
  $('loaded').hidden=false;$('drop').hidden=true;$('filename').textContent=file.name
- updateOptions();selectHit(0);rankAll()
+ updateOptions();rebuild();selectHit(0)
  statusText(hits.length+' 打点を検出　·　楽器の判定は手動で変更できます')
 }
 function updateOptions(){
@@ -297,6 +402,7 @@ $('category').replaceChildren(...jp.map((n,i)=>new Option(n,i)))
 $('category').onchange=()=>{
  const i=+$('hit').value,h=hits[i],old=h.cat
  h.cat=+$('category').value
+ if(stem){updateOptions();rebuild();selectHit(i);return}
  active[old]=hits.find(v=>v.cat===old)
  updateOptions();selectHit(i);rank(old)
 }
@@ -326,6 +432,23 @@ function render(i){
  const [original,candidate,tuned]=card.querySelectorAll('.actions button')
  original.disabled=!a;candidate.disabled=tuned.disabled=!m
  original.onclick=()=>play(ref.file,a)
+ if(a?.stem){
+  const line=document.createElement('div')
+  line.className='row guide'
+  if(groups[i].length>1){
+   const choice=document.createElement('select')
+   choice.setAttribute('aria-label',names[i]+' の音色')
+   groups[i].forEach((g,j)=>choice.add(new Option(names[i]+(j?' B':' A'),j,false,g===a)))
+   choice.onchange=()=>{stop();active[i]=groups[i][+choice.value];rank(i)}
+   line.append(choice)
+  }
+  const link=document.createElement('button')
+  link.textContent=a.used+' / '+a.total+' 打点採用'
+  link.title='代表打点を波形で確認'
+  link.onclick=()=>selectHit(hits.findIndex(h=>h.start===a.start))
+  line.append(link)
+  card.append(line)
+ }
  if(!m)return
  const b=m.b,path=card.querySelector('.path')
  path.textContent=b.file.name;path.title=b.path+' （クリックでコピー）'
@@ -340,6 +463,7 @@ function render(i){
  tuned.disabled=!m.st&&m.ratio>=.8&&m.fade<=.008
  const guide=document.createElement('div');guide.className='guide'
  guide.textContent='原音 '+a.start.toFixed(2)+'s　'+(hints.join('　')||'✓ 調整不要の目安')
+ if(a.uncertain)guide.textContent+='　余韻は判定保留'
  guide.title='Battery 3 調整の目安'
  card.append(guide)
 }
@@ -409,19 +533,25 @@ async function restore(){
  try{
   db=await openIndex()
   rootHandle=await transaction('readonly',settings=>settings.get('root'))
+  if(rootHandle){
+   const rows=await transaction('readonly',(_,f)=>f.getAll())
+   library=rows.filter(r=>r.data&&r.version===featureVersion).map(row=>{
+    const folders=row.path.split('/').slice(1),name=folders.pop()
+    const file={cached:true,root:rootHandle,folders,name,size:row.size,lastModified:row.lastModified}
+    return {...row.data,path:row.path,file}
+   })
+   $('root').textContent=rootHandle.name
+   $('count').textContent=library.length+' サンプル · 保存済み（変更は差分更新で反映）'
+   rankAll()
+  }
  }catch{storageUnavailable()}
  controls(false)
- if(rootHandle)await useDirectory(rootHandle,true)
 }
-async function useDirectory(handle,automatic=false){
+async function useDirectory(handle){
  controls(true)
  try{
-  const permission=automatic?await handle.queryPermission({mode:'read'}):await handle.requestPermission({mode:'read'})
+  const permission=await handle.requestPermission({mode:'read'})
   if(permission!=='granted'){
-   if(automatic){
-    $('root').textContent=handle.name
-    $('count').textContent='前回の検索先です。読み取り許可が必要です'
-   }
    $('refresh').textContent='アクセスを許可'
    statusText('読み取りを許可するか、別の検索先を選んでください')
    return
@@ -445,7 +575,7 @@ $('folder').onclick=async()=>{
 $('refresh').onclick=()=>useDirectory(rootHandle)
 $('cancel').onclick=()=>{++scanId;$('count').textContent='中断しました。差分更新で再開できます'}
 $('forget').onclick=async()=>{
- if(!confirm('記憶した検索先と解析キャッシュを消しますか？ 音源ファイルは残ります。'))return
+ if(!confirm('全フォルダの記憶と解析キャッシュを消しますか？ 音源ファイルは残ります。'))return
  controls(true)
  try{
   if(!db)db=await openIndex()
@@ -500,7 +630,28 @@ async function prepareIndex(handle){
    const rows=await transaction('readonly',(_,f)=>f.getAll())
    return new Map(rows.map(row=>[row.path,row]))
   }
-  await transaction('readwrite',(s,f)=>{s.put(handle,'root');f.clear()})
+  // Archive the previous index only on root changes. isSameEntry distinguishes
+  // identically named directories on different drives.
+  const archives=await transaction('readonly',s=>s.get('archives'))||[]
+  let target
+  for(const entry of archives){
+   if(await entry.handle.isSameEntry(handle)){target=entry;break}
+  }
+  const rows=target?await transaction('readonly',s=>s.get(target.key)):[]
+  const oldRows=previous?await transaction('readonly',(_,f)=>f.getAll()):[]
+  await transaction('readwrite',(s,f)=>{
+   if(target){s.delete(target.key);archives.splice(archives.indexOf(target),1)}
+   if(previous){
+    const key='archive-'+crypto.randomUUID()
+    archives.push({key,handle:previous})
+    s.put(oldRows,key)
+   }
+   s.put(archives,'archives')
+   s.put(handle,'root')
+   f.clear()
+   for(const row of rows)f.put(row)
+  })
+  return new Map(rows.map(row=>[row.path,row]))
  }catch{storageUnavailable()}
  return new Map()
 }
@@ -516,12 +667,12 @@ async function scan(handle,files=[],name=handle?.name){
   const cached=await prepareIndex(handle)
   if(handle)await collect(handle,name,entries,id)
   else for(const file of files)if(audioExtension.test(file.name))entries.push({file,path:file.webkitRelativePath||file.name})
-  for(const [i,entry] of entries.entries()){
-   if(id!==scanId)return
+  const started=performance.now()
+  async function processEntry(entry,file){
    const {path}=entry,old=cached.get(path)
    cached.delete(path)
    try{
-    const file=entry.file||await entry.handle.getFile()
+    if(!file)throw Error()
     const {size,lastModified}=file
     let data
     if(old&&old.version===featureVersion&&old.size===size&&old.lastModified===lastModified){
@@ -537,14 +688,29 @@ async function scan(handle,files=[],name=handle?.name){
     if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e
     failed++
    }
+  }
+  // Bound concurrent decodes to avoid loading a whole library into RAM.
+  for(let i=0;i<entries.length;i+=4){
    if(id!==scanId)return
-   if(pending.length>=100||(i===entries.length-1&&pending.length)){
+   const batch=entries.slice(i,i+4)
+   const files=await Promise.all(batch.map(async e=>{
+    try{return e.file||await e.handle.getFile()}
+    catch(err){if(err.name==='NotAllowedError'||err.name==='SecurityError')throw err}
+   }))
+   if(files.some(file=>file?.size>8000000)){
+    for(const [j,entry] of batch.entries())await processEntry(entry,files[j])
+   }else await Promise.all(batch.map((entry,j)=>processEntry(entry,files[j])))
+   if(id!==scanId)return
+   const done=i+batch.length
+   if(pending.length>=100||(done===entries.length&&pending.length)){
     try{await transaction('readwrite',(_,f)=>{for(const row of pending)f.put(row)})}
     catch{storageUnavailable()}
     pending.length=0
    }
-   if(i%25===0){
-    $('count').textContent=(i+1)+' / '+entries.length+' 件　再利用 '+reused+'　解析 '+analyzed
+   if(i%20===0){
+    const remaining=Math.ceil((performance.now()-started)*(entries.length-done)/done/1000)
+    const eta=done>=24?' · 残り約 '+remaining+' 秒':''
+    $('count').textContent=Math.floor(100*done/entries.length)+'% · '+done+' / '+entries.length+' 件 · 再利用 '+reused+' · 解析 '+analyzed+eta
     await new Promise(r=>setTimeout(r,0))
    }
   }
@@ -554,7 +720,7 @@ async function scan(handle,files=[],name=handle?.name){
    catch{storageUnavailable()}
   }
   if(id!==scanId)return
-  library=items;rankAll()
+  library=items.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);rankAll()
   $('count').textContent=items.length+' サンプル · 再利用 '+reused+' · 解析 '+analyzed+' · 除外 '+(entries.length-items.length)
   statusText(failed?failed+' 件を読み込めませんでした':!items.length?'使用できる単音がありません':ref?'検索完了　·　◀ ▶ で候補を切り替え':'お手本の音源をドロップしてください')
  }catch{

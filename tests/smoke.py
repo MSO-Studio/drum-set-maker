@@ -52,6 +52,34 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
         page.locator('.actions button').nth(i).click()
         page.wait_for_function('playing!==null')
     page.click('#stop')
+    # An atypical first hit, eight near-identical hits with occasional spill,
+    # and a second recurring snare timbre.
+    page.evaluate("""()=>{
+      const x=new Float32Array(rate*15)
+      for(let i=0;i<15;i++){
+        const a=testHit(1,i===0?6:i<=8?(i%3-1)*.3:-8)
+        const bleed=testHit(3,0)
+        for(let j=0;j<rate;j++)x[i*rate+j]=a[j]+(i%3===0?.28:0)*bleed[j]
+      }
+      library=[0,6,-8].map(v=>{
+        const data=testHit(1,v)
+        const env=envelope(data)
+        const file={name:'Snare'+v+'.wav',data}
+        return {...describe(data,env,0,env.length,file.name),preview:env,path:file.name,file}
+      })
+      setReference({name:'stem.wav',data:x},x)
+    }""")
+    assert page.evaluate('stem && hits.length===15')
+    assert page.evaluate('groups[1].length===2'), page.evaluate('hits.map(h=>[h.cat,h.peak])')
+    assert page.evaluate('active[1].start!==0 && active[1].used>=4')
+    assert page.evaluate('results[1][0].b.path') == 'Snare0.wav'
+    page.select_option('select[aria-label="Snare の音色"]', '1')
+    assert page.evaluate('active[1]===groups[1][1]')
+    assert page.evaluate('results[1][0].b.path') == 'Snare-8.wav'
+    page.select_option('#mode', 'single')
+    assert page.evaluate('active[1].start===0 && !stem')
+    assert page.evaluate('results[1][0].b.path') == 'Snare6.wav'
+    page.select_option('#mode', 'auto')
     # Use real browser directory handles and IndexedDB, substituting only the OS picker.
     html = Path(__file__).resolve().parents[1] / 'index.html'
     page.route('http://localhost/index.html', lambda route: route.fulfill(path=html))
@@ -85,6 +113,17 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
     page.reload()
     page.wait_for_function('!busy && library.length===1')
     assert page.evaluate('reads') == 0
+    assert page.evaluate('library[0].file.cached')
+    page.evaluate('play(library[0].file,library[0])')
+    page.wait_for_function('playing!==null')
+    page.evaluate('stop();window.reads=0')
+    page.evaluate('''async ()=>{
+      const kit=rootHandle
+      const other=await (await navigator.storage.getDirectory()).getDirectoryHandle('other',{create:true})
+      await useDirectory(other)
+      await useDirectory(kit)
+    }''')
+    assert page.evaluate('reads===0 && library.length===1')
     page.evaluate("""async bytes=>{
       const root=await navigator.storage.getDirectory()
       const kit=await root.getDirectoryHandle('kit')
