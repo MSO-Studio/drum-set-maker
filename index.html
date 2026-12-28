@@ -27,7 +27,10 @@ section,article,dialog{background:#1b1e23;border:1px solid var(--line);border-ra
 #drop.drag{border-color:var(--lime);background:#314128}
 #drop svg,.green{color:var(--lime)}
 #library{display:flex;flex-direction:column;gap:17px}
-#folder{width:100%;margin-top:auto}
+#buttons{margin-top:auto;flex-wrap:wrap}
+#buttons button{flex:1;min-width:max-content;white-space:nowrap}
+#count,#storage{white-space:normal}
+#storage:empty{display:none}
 #status{min-height:20px;color:var(--lime);font-size:13px;margin:10px 0}
 #grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:16px 0 30px}
 article{padding:17px;position:relative;overflow:hidden}
@@ -69,7 +72,13 @@ input[type=range]{accent-color:var(--lime);width:95px}
 <section id="library">
 <div class="row"><span class="label"><b>02</b>LIBRARY</span><small class="push">検索ルート</small></div>
 <div class="row"><span class="green" data-icon="folder"></span><div class="ellipsis"><strong id="root">フォルダ未選択</strong><div class="sub" id="count">サブフォルダ内の単音も検索します</div></div></div>
-<button class="primary" id="folder">検索フォルダを選択</button>
+<small id="storage"></small>
+<div class="row" id="buttons">
+<button id="refresh" class="primary" hidden>差分更新</button>
+<button id="folder">検索フォルダを選択</button>
+<button id="forget" hidden>記憶を消去</button>
+<button id="cancel" hidden>中断</button>
+</div>
 <input type="file" hidden id="dir" webkitdirectory multiple>
 </section></div>
 <div id="status" role="status"></div>
@@ -77,7 +86,7 @@ input[type=range]{accent-color:var(--lime);width:95px}
 <div id="grid"></div>
 <dialog id="info"><h2>使い方</h2>
 <p>① お手本をドロップ。ループは音の立ち上がりで区切ります。波形や打点一覧で選択し、楽器名を修正できます。同時に鳴る音は混ざったままです。</p>
-<p>② 単音ライブラリの親フォルダを選択。音源はブラウザ内で処理します。デモは合成したテスト音で両方を置き換えます。</p>
+<p>② 単音ライブラリの親フォルダを選択。読み取り専用で開き、前回の検索先と解析結果をこのブラウザに保存します。起動時や「差分更新」で追加・変更・削除を確認します。デモは合成したテスト音で両方を置き換えます。</p>
 <p>③ 各楽器の代表打点と候補を聴き比べます。別の打点を選ぶとその楽器の検索が更新されます。矢印で候補を切り替え、ファイル名をクリックすると相対パスをコピーできます。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。調整ボタンで近似試聴できます。余韻の延長は手動調整です。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
@@ -350,34 +359,210 @@ $('drop').onclick=$('replace').onclick=()=>{$('file').value='';$('file').click()
 document.ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')}
 document.ondragleave=()=>$('drop').classList.remove('drag')
 document.ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');load(e.dataTransfer.files[0])}
-$('folder').onclick=()=>{$('dir').value='';$('dir').click()}
-$('dir').onchange=e=>scan(Array.from(e.target.files))
-async function scan(files){
- if(!files.length)return
- const id=++scanId,items=[],root=files[0].webkitRelativePath?.split('/')[0]||'Demo Kit'
- const audioFiles=files.filter(f=>/\.(wav|mp3|flac|ogg|opus|m4a|aac|aiff?|webm)$/i.test(f.name))
- let failed=0
- for(const [i,file] of audioFiles.entries()){
-  if(id!==scanId)return
-  $('count').textContent='解析中 '+(i+1)+' / '+audioFiles.length
-  try{
-   const x=await decode(file)
-   if(x.length>rate*15)throw Error('long')
-   const env=envelope(x),starts=onsets(env)
-   if(!starts.length||starts.slice(1).some(s=>Math.max(...env.slice(s,s+6))>.2))throw Error('loop')
-   const h=describe(x,env,starts[0],env.length,file.name)
-   items.push({...h,file,path:file.webkitRelativePath||file.name,preview:env.slice(starts[0])})
-  }catch{failed++}
-  if(i%25===0)await new Promise(r=>setTimeout(r,0))
- }
- if(id!==scanId)return
- if(items.length){
-  library=items;$('root').textContent=root;$('folder').textContent='検索フォルダを変更'
-  rankAll()
- }
- $('count').textContent=library.length+' サンプル　·　'+failed+' 件除外'
- statusText(items.length?(ref?'検索完了　·　◀ ▶ で候補を切り替え':'お手本の音源をドロップしてください'):'使用できる単音がありません。以前の選択を維持します。')
+// Keep one read-only directory and its index per HTML location.
+// Bump this when the feature extractor changes.
+const featureVersion=1
+const direct=typeof window.showDirectoryPicker==='function'
+let db,rootHandle,busy=false
+function openIndex(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open('DrumSetMaker:'+location.pathname,1)
+  request.onupgradeneeded=()=>{
+   request.result.createObjectStore('settings')
+   request.result.createObjectStore('features',{keyPath:'path'})
+  }
+  request.onsuccess=()=>resolve(request.result)
+  request.onerror=()=>reject(request.error)
+ })
 }
+function transaction(mode,operation){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(['settings','features'],mode)
+  tx.onabort=()=>reject(tx.error)
+  try{
+   const request=operation(tx.objectStore('settings'),tx.objectStore('features'))
+   tx.oncomplete=()=>resolve(request?.result)
+  }catch(error){tx.abort();reject(error)}
+ })
+}
+function storageUnavailable(){
+ db?.close()
+ db=null
+ $('storage').textContent='保存できないため、今回は一時利用です'
+}
+function controls(lock){
+ busy=lock
+ for(const id of ['folder','refresh','demo','forget'])$(id).disabled=lock
+ $('refresh').hidden=$('forget').hidden=!rootHandle
+ $('refresh').title=rootHandle?'検索先　'+rootHandle.name:''
+ $('cancel').hidden=true
+ $('folder').classList.toggle('primary',!rootHandle)
+ $('folder').textContent=direct?(rootHandle?'変更':'検索フォルダを選択'):'フォルダを一時選択（保存なし）'
+}
+async function restore(){
+ if(!direct){
+  controls(false)
+  $('storage').textContent='直接アクセスにはPC版 Chrome・Edge をご利用ください'
+  return
+ }
+ controls(true)
+ try{
+  db=await openIndex()
+  rootHandle=await transaction('readonly',settings=>settings.get('root'))
+ }catch{storageUnavailable()}
+ controls(false)
+ if(rootHandle)await useDirectory(rootHandle,true)
+}
+async function useDirectory(handle,automatic=false){
+ controls(true)
+ try{
+  const permission=automatic?await handle.queryPermission({mode:'read'}):await handle.requestPermission({mode:'read'})
+  if(permission!=='granted'){
+   if(automatic){
+    $('root').textContent=handle.name
+    $('count').textContent='前回の検索先です。読み取り許可が必要です'
+   }
+   $('refresh').textContent='アクセスを許可'
+   statusText('読み取りを許可するか、別の検索先を選んでください')
+   return
+  }
+  rootHandle=handle
+  $('refresh').textContent='差分更新'
+  await scan(handle)
+ }catch{
+  statusText('フォルダを開けません。接続と読み取り権限を確認し、再選択してください')
+ }finally{controls(false)}
+}
+$('folder').onclick=async()=>{
+ if(!direct){$('dir').value='';$('dir').click();return}
+ try{
+  const handle=await window.showDirectoryPicker({mode:'read',id:'drum-library'})
+  await useDirectory(handle)
+ }catch(e){
+  if(e.name!=='AbortError')statusText('フォルダ選択を開けません。PC版 Chrome・Edge で直接開いてください')
+ }
+}
+$('refresh').onclick=()=>useDirectory(rootHandle)
+$('cancel').onclick=()=>{++scanId;$('count').textContent='中断しました。差分更新で再開できます'}
+$('forget').onclick=async()=>{
+ if(!confirm('記憶した検索先と解析キャッシュを消しますか？ 音源ファイルは残ります。'))return
+ controls(true)
+ try{
+  if(!db)db=await openIndex()
+  await transaction('readwrite',(settings,features)=>{settings.clear();features.clear()})
+  rootHandle=null
+  library=[];rankAll()
+  $('root').title=''
+  $('root').textContent='フォルダ未選択'
+  $('count').textContent='サブフォルダ内の単音も検索します'
+  $('storage').textContent=''
+  statusText('保存した検索先と解析結果を消去しました')
+ }catch{statusText('キャッシュを消去できませんでした')}
+ finally{controls(false)}
+}
+$('dir').onchange=e=>{
+ const files=Array.from(e.target.files)
+ if(files.length)scan(null,files,files[0].webkitRelativePath.split('/')[0])
+}
+const audioExtension=/\.(wav|mp3|flac|ogg|opus|m4a|aac|aiff?|webm)$/i
+async function collect(dir,prefix,entries,id){
+ for await(const child of dir.values()){
+  if(id!==scanId)return
+  const path=prefix+'/'+child.name
+  if(child.kind==='directory')await collect(child,path,entries,id)
+  else if(audioExtension.test(child.name)){
+   entries.push({path,handle:child})
+   if(entries.length%100===0)$('count').textContent=entries.length+' 件の音源を検出…'
+  }
+ }
+}
+async function analyzeFile(file){
+ const x=await decode(file)
+ if(x.length>rate*15)return null
+ let env
+ try{env=envelope(x)}catch{return null}
+ const starts=onsets(env)
+ if(!starts.length||starts.slice(1).some(s=>Math.max(...env.slice(s,s+6))>.2))return null
+ const h=describe(x,env,starts[0],env.length,file.name)
+ // 180 peaks suffice for a candidate waveform. Never persist the audio.
+ const preview=new Float32Array(180)
+ for(let j=starts[0];j<env.length;j++){
+  const k=Math.floor((j-starts[0])*180/(env.length-starts[0]))
+  preview[k]=Math.max(preview[k],env[j])
+ }
+ return {...h,preview}
+}
+async function prepareIndex(handle){
+ if(!handle||!db)return new Map()
+ try{
+  const previous=await transaction('readonly',s=>s.get('root'))
+  if(previous&&await previous.isSameEntry(handle)){
+   const rows=await transaction('readonly',(_,f)=>f.getAll())
+   return new Map(rows.map(row=>[row.path,row]))
+  }
+  await transaction('readwrite',(s,f)=>{s.put(handle,'root');f.clear()})
+ }catch{storageUnavailable()}
+ return new Map()
+}
+async function scan(handle,files=[],name=handle?.name){
+ const id=++scanId,items=[],entries=[],pending=[]
+ let reused=0,analyzed=0,failed=0
+ controls(true)
+ $('cancel').hidden=!handle
+ $('root').title=$('root').textContent=name
+ $('count').textContent='サブフォルダを確認中…'
+ library=[];rankAll()
+ try{
+  const cached=await prepareIndex(handle)
+  if(handle)await collect(handle,name,entries,id)
+  else for(const file of files)if(audioExtension.test(file.name))entries.push({file,path:file.webkitRelativePath||file.name})
+  for(const [i,entry] of entries.entries()){
+   if(id!==scanId)return
+   const {path}=entry,old=cached.get(path)
+   cached.delete(path)
+   try{
+    const file=entry.file||await entry.handle.getFile()
+    const {size,lastModified}=file
+    let data
+    if(old&&old.version===featureVersion&&old.size===size&&old.lastModified===lastModified){
+     data=old.data;reused++
+    }else{
+     analyzed++
+     try{data=await analyzeFile(file)}
+     catch(e){if(e.name!=='EncodingError')throw e;data=null}
+     if(handle&&db)pending.push({path,size,lastModified,version:featureVersion,data})
+    }
+    if(data)items.push({...data,file,path})
+   }catch(e){
+    if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e
+    failed++
+   }
+   if(id!==scanId)return
+   if(pending.length>=100||(i===entries.length-1&&pending.length)){
+    try{await transaction('readwrite',(_,f)=>{for(const row of pending)f.put(row)})}
+    catch{storageUnavailable()}
+    pending.length=0
+   }
+   if(i%25===0){
+    $('count').textContent=(i+1)+' / '+entries.length+' 件　再利用 '+reused+'　解析 '+analyzed
+    await new Promise(r=>setTimeout(r,0))
+   }
+  }
+  if(id!==scanId)return
+  if(db&&cached.size){
+   try{await transaction('readwrite',(_,f)=>{for(const path of cached.keys())f.delete(path)})}
+   catch{storageUnavailable()}
+  }
+  if(id!==scanId)return
+  library=items;rankAll()
+  $('count').textContent=items.length+' サンプル · 再利用 '+reused+' · 解析 '+analyzed+' · 除外 '+(entries.length-items.length)
+  statusText(failed?failed+' 件を読み込めませんでした':!items.length?'使用できる単音がありません':ref?'検索完了　·　◀ ▶ で候補を切り替え':'お手本の音源をドロップしてください')
+ }catch{
+  $('count').textContent='読み込みに失敗しました'
+  statusText('フォルダの接続と読み取り権限を確認して再試行してください')
+ }finally{controls(false)}
+}
+restore()
 $('help').onclick=()=>$('info').showModal()
 // Deterministic synthetic one-shots for an offline walkthrough.
 function testHit(i,v){
@@ -399,7 +584,7 @@ $('demo').onclick=()=>{
  for(let i=0;i<6;i++)for(const v of [2,-3,5])files.push({name:names[i]+'_'+(v+6)+'.wav',data:testHit(i,v)})
  const data=new Float32Array(rate*6)
  names.forEach((_,i)=>data.set(testHit(i,0),i*rate))
- setReference({name:'Demo • 6 hits',data},data);scan(files)
+ setReference({name:'Demo • 6 hits',data},data);scan(null,files,'Demo Kit')
 }
 </script>
 </html>

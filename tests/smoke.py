@@ -52,6 +52,70 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
         page.locator('.actions button').nth(i).click()
         page.wait_for_function('playing!==null')
     page.click('#stop')
+    # Use real browser directory handles and IndexedDB, substituting only the OS picker.
+    html = Path(__file__).resolve().parents[1] / 'index.html'
+    page.route('http://localhost/index.html', lambda route: route.fulfill(path=html))
+    page.add_init_script("""window.showDirectoryPicker=async options=>{
+      if(options.mode!=='read')throw Error('unexpected write permission')
+      return (await navigator.storage.getDirectory()).getDirectoryHandle('kit')
+    }
+    window.reads=0
+    const read=Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer=function(){window.reads++;return read.call(this)}
+    """)
+    page.goto('http://localhost/index.html')
+    page.evaluate("""async bytes=>{
+      const dir=await navigator.storage.getDirectory()
+      const kit=await dir.getDirectoryHandle('kit',{create:true})
+      const sub=await kit.getDirectoryHandle('nested',{create:true})
+      window.put=async (name,bytes)=>{
+        const f=await sub.getFileHandle(name,{create:true})
+        const w=await f.createWritable()
+        await w.write(new Uint8Array(bytes))
+        await w.close()
+      }
+      await put('Kick.wav',bytes)
+      await put('bad.wav',[1])
+      await put('ignore.txt',[2])
+    }""", list((samples / 'Kick1.wav').read_bytes()))
+    page.click('#folder')
+    page.wait_for_function('!busy')
+    assert page.evaluate('library.map(b=>b.path)') == ['kit/nested/Kick.wav']
+    assert page.evaluate('reads') == 2
+    page.reload()
+    page.wait_for_function('!busy && library.length===1')
+    assert page.evaluate('reads') == 0
+    page.evaluate("""async bytes=>{
+      const root=await navigator.storage.getDirectory()
+      const kit=await root.getDirectoryHandle('kit')
+      const sub=await kit.getDirectoryHandle('nested')
+      await sub.removeEntry('bad.wav')
+      for(const name of ['Kick.wav','Kick2.wav']){
+        const f=await sub.getFileHandle(name,{create:true})
+        const w=await f.createWritable()
+        await w.write(new Uint8Array(bytes))
+        await w.close()
+      }
+    }""", list((samples / 'Kick2.wav').read_bytes()))
+    page.click('#refresh')
+    page.wait_for_function('!busy')
+    assert page.evaluate('reads===2 && library.length===2 && library.every(b=>b.peak>80)')
+    assert page.evaluate("transaction('readonly',(_,f)=>f.count())") == 2
+    page.evaluate("""async ()=>{
+      const sub=await rootHandle.getDirectoryHandle('nested')
+      await sub.removeEntry('Kick.wav')
+      await sub.removeEntry('Kick2.wav')
+    }""")
+    page.click('#refresh')
+    page.wait_for_function('!busy')
+    assert page.evaluate('library.length===0')
+    assert page.evaluate("transaction('readonly',(_,f)=>f.count())") == 0
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.click('#forget')
+    page.wait_for_function('!busy')
+    page.reload()
+    page.wait_for_function('!busy')
+    assert page.evaluate('!rootHandle')
     assert not errors, errors
     browser.close()
     print('OK')
