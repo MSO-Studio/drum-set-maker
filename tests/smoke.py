@@ -30,6 +30,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.set_default_timeout(5000)
     page.set_content((Path(__file__).resolve().parents[1] / 'index.html').read_text())
+    page.select_option('#mode', 'auto')
     page.click('#demo')
     page.wait_for_function('library.length===36 && !busy')
     assert page.evaluate('hits.map(h=>h.slot)') == list(range(12))
