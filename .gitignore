@@ -1,0 +1,6 @@
+/build/
+DSM_*/
+*.wav
+*.WAV
+
+/render_test

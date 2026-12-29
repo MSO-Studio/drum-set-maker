@@ -91,6 +91,8 @@ kbd{font:11px monospace;color:#b7c0cd;border:1px solid #434951;border-radius:4px
 .resultsHead{margin:16px 0 12px;flex-wrap:wrap}
 #status{font-size:12px;color:var(--lime);margin-left:10px}
 #status:empty{display:none}
+#kits{max-width:min(100%,300px);color:var(--lime)}
+.capture{display:block;color:var(--c);margin-top:4px;font:12px monospace}
 body.assigning article{border-style:dashed;border-color:var(--c)}
 body.assigning article>*{pointer-events:none}
 body.assigning article.target{border-style:solid;box-shadow:inset 0 0 0 2px var(--c);background:color-mix(in srgb,var(--c) 10%,#191b20)}
@@ -180,7 +182,7 @@ body.selected .empty:has(.useRange) .hint{display:none}
   </div>
  </div>
 </section>
-<div class="row resultsHead"><h2>候補サンプル</h2><small>各パート最大12件</small><div id="status" role="status"></div><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop" title="スペースで停止">■ 停止</button></div>
+<div class="row resultsHead"><h2>候補サンプル</h2><small>各パート最大12件</small><select id="kits" aria-label="検索対象キット" hidden></select><div id="status" role="status"></div><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop" title="スペースで停止">■ 停止</button></div>
 <div id="grid"></div>
 <dialog id="info"><h2>使い方</h2>
 <p>① 上の検索フォルダから単音を読み込み、お手本をドロップします。前回の解析結果はこのブラウザに保存されます。「差分更新」で変更を反映できます。デモは合成音で両方を置き換えます。</p>
@@ -189,6 +191,7 @@ body.selected .empty:has(.useRange) .hint{display:none}
 <p>スペースで再生・停止できます。候補や調整後の音もスペースで止められます。L キーか「範囲」ボタンで再生方法を切り替えます。ON は選択範囲だけ、OFF はカーソルから音源の最後まで再生します。左端のボタンでカーソルを先頭に戻せます。</p>
 <p>ホイールはマウス位置、G（拡大）と H（縮小）は選択範囲を中心にズームします。下の小さな波形をドラッグすると表示位置が動きます。</p>
 <p>「自動判定」は8打点以上でステム解析、それ未満で個別比較を行います。手動で指定したパートは優先されます。パートの × で手動指定を外せます。お手本を変更するとすべての指定がリセットされます。</p>
+<p>Drum Collector で収録した WAV は音源名・キット名・ノート・ベロシティ付きで表示します。候補欄のメニューでキットを絞り込めます。</p>
 <p>Kick の「低域比較」は25〜155 Hzを中心に比較します。低域試聴で原音の低い成分を確認できます。アタックの音色を含めて探すときは OFF にしてください。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。「調整」で近似試聴できます。候補名をクリックすると相対パスをコピーします。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
@@ -318,8 +321,40 @@ function contour(preview,duration){
   return value/peak
  })
 }
+// Drum Collector embeds metadata in each WAV name. Keep this independent of
+// the directory layout so moving a folder or restoring an index still works.
+function captureInfo(name){
+ const m=/^DSM_N(\d{3})_V(\d{3})_C(\d{2})_([GA])__(.+?)__(.+)\.wav$/i.exec(name)
+ if(!m)return null
+ const note=+m[1],velocity=+m[2],channel=+m[3]
+ if(note>127||!velocity||velocity>127||!channel||channel>16)return null
+ const key=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][note%12]+(Math.floor(note/12)-2)
+ return {note,key,velocity,channel,gm:m[4].toUpperCase()==='G',instrument:m[5],kit:m[6]}
+}
+function gmSlot(note){
+ const slots={35:0,36:0,37:1,38:1,40:1,41:4,43:4,45:3,47:3,48:2,50:2,
+              42:5,44:5,46:6,51:7,53:8,59:8,49:9,52:10,55:10,57:10}
+ return slots[note]??(note>=35&&note<=81?11:null)
+}
+function captureLabel(c){return c.instrument+' / '+c.kit}
+function updateKits(){
+ const menu=$('kits'),selected=menu.value
+ const kits=new Set()
+ for(const b of library){
+  if(b.capture===undefined)b.capture=captureInfo(b.file.name)
+  if(b.capture)kits.add(captureLabel(b.capture))
+ }
+ menu.replaceChildren(new Option('全ライブラリ',''),new Option('収録キットのみ','*'),
+  ...[...kits].sort().map(k=>new Option(k,k)))
+ menu.hidden=!kits.size
+ if(kits.size&&(selected==='*'||kits.has(selected)))menu.value=selected
+}
+$('kits').onchange=()=>{stop();rankAll()}
 function sampleInfo(b){
- if(b.slot===undefined)b.slot=slotFor(b,b.path)
+ if(b.slot===undefined){
+  if(b.capture===undefined)b.capture=captureInfo(b.file.name)
+  b.slot=b.capture?(b.capture.gm?gmSlot(b.capture.note):null)??slotFor(b):slotFor(b,b.path)
+ }
  if(!b.curve)b.curve=contour(b.preview,b.end-b.start)
  return b
 }
@@ -1064,7 +1099,7 @@ function listen(){
 }
 $('listen').onclick=listen
 $('full').onclick=()=>play(ref.file)
-function rankAll(){names.forEach((_,i)=>rank(i))}
+function rankAll(){updateKits();names.forEach((_,i)=>rank(i))}
 const maxCandidates=12
 function shortlist(matches){
  matches.sort((x,y)=>x.cost-y.cost)
@@ -1086,8 +1121,10 @@ function rank(i){
  positions[i]=0
  results[i]=[]
  if(a){
+  const kit=$('kits').value
   for(const b of library){
    sampleInfo(b)
+   if(kit&&(!b.capture||kit!=='*'&&captureLabel(b.capture)!==kit))continue
    const related=family[b.slot]===a.cat||b.cat===a.cat
    // Rescue very close sounds whose file name or inferred family was misleading.
    const sample=body?bassProfile(b):b
@@ -1156,6 +1193,14 @@ function render(i){
  if(!m)return
  const b=m.b,path=card.querySelector('.path')
  path.textContent=b.file.name;path.title=b.path+' （クリックでコピー）'
+ if(b.capture){
+  const c=b.capture
+  path.textContent=captureLabel(c)
+  const metadata=document.createElement('small')
+  metadata.className='capture'
+  metadata.textContent=c.key+' ('+c.note+')  ·  Vel '+c.velocity+'  ·  Ch '+c.channel
+  path.parentElement.after(metadata)
+ }
  path.onclick=async()=>{try{await navigator.clipboard.writeText(b.path);statusText('コピーしました　'+b.path)}catch{prompt('相対パス',b.path)}}
  waveform(card.querySelector('canvas'),b.preview,colors[family[i]])
  candidate.onclick=()=>play(b.file,b)
@@ -1322,8 +1367,10 @@ async function analyzeFile(file){
  let env
  try{env=envelope(x)}catch{return null}
  const starts=onsets(env)
- if(!starts.length||starts.slice(1).some(s=>Math.max(...env.slice(s,s+6))>.2))return null
- const h=describe(x,env,starts[0],env.length,file.name)
+ const capture=captureInfo(file.name)
+ if(!starts.length||(!capture&&starts.slice(1).some(s=>Math.max(...env.slice(s,s+6))>.2)))return null
+ const h=describe(x,env,starts[0],env.length,capture?'':file.name)
+ if(capture?.gm&&gmSlot(capture.note)!==null)h.cat=family[gmSlot(capture.note)]
  // 180 peaks suffice for a candidate waveform. Never persist the audio.
  const preview=new Float32Array(180)
  for(let j=starts[0];j<env.length;j++){
