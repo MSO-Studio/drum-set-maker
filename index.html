@@ -66,13 +66,20 @@ kbd{font:11px monospace;color:#b7c0cd;border:1px solid #434951;border-radius:4px
 #timeline{margin:12px 0 6px;cursor:crosshair;height:clamp(142px,20vh,230px)}
 #overview{height:26px;cursor:ew-resize}
 #timeline canvas,#overview canvas{height:100%;margin:0}
-#region,.edge,#playhead,#viewport{position:absolute;top:0;bottom:0}
+#region,.edge,#playhead,#viewport,#cursor,#miniCursor{position:absolute;top:0;bottom:0}
 #region{background:#b8fb6230;cursor:grab;min-width:2px}
 .edge{cursor:ew-resize;width:12px;transform:translateX(-50%);background:linear-gradient(90deg,transparent 5px,var(--lime) 5px 7px,transparent 7px)}
 .edge:after{content:"";position:absolute;top:0;height:17px;width:100%;border-radius:0 0 3px 3px;background:var(--lime)}
 #endEdge:after{top:auto;bottom:0;border-radius:3px 3px 0 0}
 .narrow #startEdge{bottom:70%}
 .narrow #endEdge{top:70%}
+#cursor,#miniCursor{width:2px;background:#ffb45c;pointer-events:none;box-shadow:0 0 2px #101215}
+#cursor::before{content:"";position:absolute;left:-5px;border:6px solid transparent;border-top:9px solid #ffb45c}
+#cursorTime{color:#ffc47e;font:12px monospace;white-space:nowrap}
+#rangeOnly[aria-pressed=true]{color:var(--lime);border-color:#708c4d;background:#242e1a}
+#rangeOnly{min-width:102px}
+#playback{gap:6px}
+#listen{min-width:122px}
 #playhead{width:2px;background:#fff;pointer-events:none}
 #viewport{border:1px solid #a6c977;border-radius:4px;background:#c0f86b13;box-shadow:0 0 0 300vw #03050688;min-width:3px;pointer-events:none}
 .tools{margin-top:11px;flex-wrap:wrap}
@@ -133,9 +140,9 @@ body.selected .empty:has(.useRange) .hint{display:none}
    <button id="replace">音源変更</button>
    <button id="full">▶ 全体再生</button>
    <div class="row zoom">
-    <button id="out" aria-label="縮小 G" title="縮小（G）">− <kbd>G</kbd></button>
+    <button id="out" aria-label="縮小 H" title="縮小（H）">− <kbd>H</kbd></button>
     <output id="scale">1×</output>
-    <button id="in" aria-label="拡大 H" title="拡大（H）">＋ <kbd>H</kbd></button>
+    <button id="in" aria-label="拡大 G" title="拡大（G）">＋ <kbd>G</kbd></button>
    </div>
    <button id="fit" title="波形全体を表示">全体表示</button>
   </div>
@@ -144,22 +151,29 @@ body.selected .empty:has(.useRange) .hint{display:none}
  <input hidden id="file" type="file" accept="audio/*,.wav,.flac">
  <div hidden id="loaded">
   <div id="timeline">
-   <canvas id="wave" aria-label="左右にドラッグして範囲を選択。ホイールで拡大縮小"></canvas>
+   <canvas id="wave" aria-label="クリックでカーソル移動、ダブルクリックで打点選択、左右にドラッグして範囲選択"></canvas>
    <div id="region" draggable="true" hidden title="この範囲をパートへドラッグ"></div>
    <div class="edge" id="startEdge" hidden title="開始位置を調整"></div>
    <div class="edge" id="endEdge" hidden title="終了位置を調整"></div>
+   <div id="cursor"></div>
    <div id="playhead" hidden></div>
   </div>
   <div id="overview" title="ドラッグで表示位置を移動">
    <canvas id="mini" aria-label="波形全体と現在の表示位置"></canvas>
    <div id="viewport"></div>
+   <div id="miniCursor"></div>
   </div>
   <div class="row tools">
-   <button id="listen" class="primary" disabled>▶ 選択再生</button>
+   <div class="row" id="playback">
+    <button id="toStart" title="カーソルを音源の先頭へ" aria-label="先頭へ"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2h2v12H2zm12 0v12L5 8z"/></svg></button>
+    <button id="listen" class="primary" disabled>▶ 選択再生</button>
+    <button id="rangeOnly" aria-pressed="true" title="選択範囲だけ再生するかを切り替え（L）"><span>範囲 ON</span><kbd>L</kbd></button>
+   </div>
+   <output id="cursorTime" title="カーソル位置">0:00.000</output>
    <span id="time">範囲未選択</span>
    <button id="carry" draggable="true" hidden title="パートにドラッグ"><span aria-hidden="true">⠿</span> 選択範囲をドラッグ</button>
    <button id="clear" hidden title="範囲選択を解除（Esc）">解除</button>
-   <small class="push" id="tip">横にドラッグで範囲選択　·　ホイールで拡大縮小</small>
+   <small class="push" id="tip">クリックでカーソル移動　·　ダブルクリックで打点選択　·　ドラッグで範囲選択</small>
    <div id="autoTools" class="row" hidden><select id="hit" aria-label="打点"></select><select id="category" aria-label="楽器"></select></div>
   </div>
  </div>
@@ -168,9 +182,10 @@ body.selected .empty:has(.useRange) .hint{display:none}
 <div id="grid"></div>
 <dialog id="info"><h2>使い方</h2>
 <p>① 上の検索フォルダから単音を読み込み、お手本をドロップします。前回の解析結果はこのブラウザに保存されます。「差分更新」で変更を反映できます。デモは合成音で両方を置き換えます。</p>
-<p>② 波形を横にドラッグして1打分を選びます。クリックで検出した打点を選べます。左右の端で微調整し、選択再生で確認します。Esc で解除できます。</p>
+<p>② 波形を横にドラッグして1打分を選びます。クリックでオレンジのカーソルだけを移動し、ダブルクリックでその位置の打点を選びます。左右の端で微調整、Esc で範囲を解除できます。</p>
 <p>③ 色の付いた範囲か「選択範囲をドラッグ」をパートへドロップ。狭い範囲では下のボタンを使うと便利です。空き枠の「選択範囲を使用」でも割り当てられます。原音と候補を聴き比べ、矢印で切り替えます。</p>
-<p>ホイールはマウス位置、G（縮小）と H（拡大）は選択範囲を中心にズームします。下の小さな波形をドラッグすると表示位置が動きます。</p>
+<p>L キーか「範囲」ボタンで再生方法を切り替えます。ON は選択範囲だけ、OFF はカーソルから音源の最後まで再生します。左端のボタンでカーソルを先頭に戻せます。</p>
+<p>ホイールはマウス位置、G（拡大）と H（縮小）は選択範囲を中心にズームします。下の小さな波形をドラッグすると表示位置が動きます。</p>
 <p>「自動判定」は8打点以上でステム解析、それ未満で個別比較を行います。手動で指定したパートは優先されます。パートの × で手動指定を外せます。お手本を変更するとすべての指定がリセットされます。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。「調整」で近似試聴できます。候補名をクリックすると相対パスをコピーします。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
@@ -548,6 +563,7 @@ function waveform(canvas,x,color){
 function statusText(msg){$('status').textContent=msg}
 // Editor positions are seconds in the reference, independent of zoom and display size.
 const timeline=$('timeline'),overview=$('overview')
+let cursorTime=0,rangeOnly=true
 let viewStart=0,span=0,selection=null,pointer=null,dragged=null,manual=[]
 const clamp=(value,lo,hi)=>Math.max(lo,Math.min(value,hi))
 function stamp(seconds){
@@ -617,6 +633,33 @@ function paintWave(canvas,from,length,mini=false){
  }
 }
 function percent(t){return 100*(t-viewStart)/span+'%'}
+// The edit cursor is independent of both the selection and the moving playback line.
+function drawCursor(){
+ $('cursor').hidden=cursorTime<viewStart||cursorTime>viewStart+span
+ $('cursor').style.left='min('+percent(cursorTime)+', 100% - 2px)'
+ $('miniCursor').style.left='min('+100*cursorTime/ref.duration+'%, 100% - 2px)'
+ $('cursorTime').textContent=stamp(cursorTime)
+}
+function setCursor(t){
+ cursorTime=clamp(t,0,Math.max(0,ref.duration-1/rate))
+ drawCursor()
+}
+function updatePlayback(){
+ $('listen').disabled=rangeOnly&&!selection
+}
+function togglePlaybackMode(){
+ rangeOnly=!rangeOnly
+ $('rangeOnly').setAttribute('aria-pressed',String(rangeOnly))
+ $('rangeOnly').querySelector('span').textContent=rangeOnly?'範囲 ON':'範囲 OFF'
+ $('listen').textContent=rangeOnly?'▶ 選択再生':'▶ カーソル再生'
+ updatePlayback()
+}
+$('rangeOnly').onclick=togglePlaybackMode
+$('toStart').onclick=()=>{
+ cursorTime=0
+ viewStart=0
+ drawEditor()
+}
 function drawSelection(){
  const visible=selection&&selection.end>viewStart&&selection.start<viewStart+span
  $('region').hidden=!visible
@@ -630,9 +673,10 @@ function drawSelection(){
   $('endEdge').style.left=percent(selection.end)
  }
  document.body.classList.toggle('selected',!!selection)
- $('carry').hidden=$('clear').hidden=$('listen').disabled=!selection
+ $('carry').hidden=$('clear').hidden=!selection
+ updatePlayback()
  $('time').textContent=selection?rangeText(selection)+'  ('+Math.round((selection.end-selection.start)*1000)+' ms)':'範囲未選択'
- $('tip').textContent=selection?'両端で微調整　·　選択部分をパートへドロップ':'横にドラッグで範囲選択　·　ホイールで拡大縮小'
+ $('tip').textContent=selection?'両端で微調整　·　選択部分をパートへドロップ':'クリックでカーソル移動　·　ダブルクリックで打点選択　·　ドラッグで範囲選択'
 }
 function showRange(part,focus=false){
  selection=part?{start:part.start,end:part.end}:null
@@ -651,6 +695,7 @@ function drawEditor(whole=false){
  $('scale').textContent=Number((ref.duration/span).toFixed(1))+'×'
  $('out').disabled=span>=ref.duration
  $('in').disabled=span<=.05
+ drawCursor()
  drawSelection()
 }
 new ResizeObserver(()=>drawEditor(true)).observe(timeline)
@@ -682,9 +727,12 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!dragged&&!pointer)showRange(null)
  if(e.target.matches('textarea,input:not([type=range]),[contenteditable=true]'))return
  const key=e.key.toLowerCase()
- if(key==='g'||key==='h'){
+ if(key==='l'){
   e.preventDefault()
-  zoom(key==='g'?2:.5)
+  if(!e.repeat)togglePlaybackMode()
+ }else if(key==='g'||key==='h'){
+  e.preventDefault()
+  zoom(key==='g' ? .5 : 2)
  }
 })
 function timeAt(e){return viewStart+fractionAt(timeline,e)*span}
@@ -695,9 +743,11 @@ timeline.onpointerdown=e=>{
  const anchor=edge?(e.target===$('startEdge')?selection.end:selection.start):timeAt(e)
  e.preventDefault()
  timeline.setPointerCapture(e.pointerId)
- pointer={anchor,edge,id:e.pointerId,x:e.clientX,old:selection}
+ pointer={anchor,id:e.pointerId,x:e.clientX,old:selection,moved:false}
 }
 function updateRange(e){
+ if(!pointer.moved&&Math.abs(e.clientX-pointer.x)<2)return
+ pointer.moved=true
  const a=pointer.anchor,b=timeAt(e)
  if(Math.abs(b-a)<1/rate)return
  showRange({start:Math.min(a,b),end:Math.max(a,b)})
@@ -707,12 +757,17 @@ timeline.onpointermove=e=>{
 }
 timeline.onpointerup=e=>{
  if(pointer?.id!==e.pointerId)return
- if(!pointer.edge&&Math.abs(e.clientX-pointer.x)<2){
-  const t=timeAt(e)
-  const index=Math.max(0,hits.findLastIndex(h=>h.start<=t))
-  selectHit(index)
- }else updateRange(e)
+ updateRange(e)
+ if(!pointer.moved)setCursor(timeAt(e))
  pointer=null
+}
+// Use fractional pointer coordinates here too. Native drag cancels the pointer.
+$('region').onpointerup=e=>{
+ if(e.button===0&&!dragged&&!pointer)setCursor(timeAt(e))
+}
+timeline.ondblclick=e=>{
+ if(e.button!==0||dragged)return
+ selectHit(Math.max(0,hits.findLastIndex(h=>h.start<=cursorTime)))
 }
 timeline.onlostpointercapture=e=>{
  if(pointer?.id===e.pointerId){showRange(pointer.old);pointer=null}
@@ -830,7 +885,7 @@ function setReference(file,x){
  endDrag()
  pointer=null
  ref={name:file.name,data:x,file,duration:x.length/rate,peaks:peaks(x)}
- manual=[];viewStart=0;span=ref.duration;selection=null
+ manual=[];cursorTime=0;viewStart=0;span=ref.duration;selection=null
  $('transport').hidden=false
  hits=starts.map((s,i)=>{
   const end=starts[i+1]||env.length
@@ -861,7 +916,10 @@ $('category').onchange=()=>{
  updateOptions();selectHit(i);rank(old)
 }
 $('hit').onchange=e=>selectHit(+e.target.value)
-$('listen').onclick=()=>{if(selection)play(ref.file,selection)}
+$('listen').onclick=()=>{
+ const part=rangeOnly?selection:{start:cursorTime,end:ref.duration}
+ if(part)play(ref.file,part)
+}
 $('full').onclick=()=>play(ref.file)
 function rankAll(){names.forEach((_,i)=>rank(i))}
 const maxCandidates=12

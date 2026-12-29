@@ -32,6 +32,60 @@ with sync_playwright() as playwright:
         page.mouse.up()
 
     cards = page.locator('article')
+    # Observe actual Web Audio offsets and scheduled durations.
+    page.evaluate("""()=>{
+      const proto=AudioBufferSourceNode.prototype
+      const start=proto.start,stop=proto.stop
+      window.plays=[]
+      proto.start=function(t,offset){
+        this.event={t,offset}
+        plays.push(this.event)
+        return start.apply(this,arguments)
+      }
+      proto.stop=function(t){
+        if(t!==undefined)this.event.duration=t-this.event.t
+        return stop.apply(this,arguments)
+      }
+    }""")
+    assert page.is_disabled('#listen')
+    page.mouse.click(x(3.3/12), y)
+    assert page.evaluate('!selection && Math.abs(cursorTime-3.3)<.002')
+    assert page.is_visible('#cursor')
+    page.mouse.dblclick(x(4.25/12), y)
+    assert page.evaluate('selection?.start===4 && selection.end===5'), page.evaluate('selection')
+    page.mouse.click(x(4.5/12), y)
+    assert page.evaluate('selection.start===4 && Math.abs(cursorTime-4.5)<.002')
+    page.mouse.click(x(2.5/12), y)
+    assert page.evaluate('selection.start===4 && Math.abs(cursorTime-2.5)<.002')
+    page.click('#listen')
+    page.wait_for_function('plays.length===1')
+    assert page.evaluate('plays[0].offset===4 && Math.abs(plays[0].duration-1)<.001')
+    page.keyboard.down('l')
+    page.keyboard.down('l')
+    page.keyboard.up('l')
+    assert page.get_attribute('#rangeOnly', 'aria-pressed') == 'false'
+    page.click('#listen')
+    page.wait_for_function('plays.length===2')
+    assert page.evaluate('Math.abs(plays[1].offset-2.5)<.002 && Math.abs(plays[1].duration-9.5)<.002')
+    page.click('#stop')
+    page.click('#rangeOnly')
+    assert page.evaluate('rangeOnly && selection.start===4')
+    page.keyboard.press('g')
+    assert page.evaluate('viewStart>0 && span===6')
+    page.mouse.click(x(.5), y)
+    assert page.evaluate('Math.abs(cursorTime-4.5)<.002 && selection.start===4')
+    page.click('#toStart')
+    assert page.evaluate('cursorTime===0 && viewStart===0 && span===6 && selection.start===4')
+    page.keyboard.press('h')
+    page.keyboard.press('Escape')
+    page.keyboard.press('Shift+l')
+    assert page.is_enabled('#listen')
+    page.click('#listen')
+    page.wait_for_function('plays.length===3')
+    assert page.evaluate('plays[2].offset===0 && Math.abs(plays[2].duration-12)<.001')
+    page.click('#stop')
+    page.click('#rangeOnly')
+    assert page.is_disabled('#listen')
     # Reverse drag and fine adjustment of the right boundary.
     draw(1.5/12, .97/12)
     assert page.evaluate('Math.abs(selection.start-.97)<.002 && Math.abs(selection.end-1.5)<.002')
@@ -47,10 +101,10 @@ with sync_playwright() as playwright:
     # Reusing the range in a second card must not move the first assignment.
     page.locator('#carry').drag_to(cards.nth(0))
     assert page.evaluate('manual[0].slot===0 && manual[0].cat===0 && manual[1].slot===1')
-    page.keyboard.press('h')
-    page.keyboard.press('Shift+h')
-    assert page.evaluate('span===3 && viewStart===0')
     page.keyboard.press('g')
+    page.keyboard.press('Shift+g')
+    assert page.evaluate('span===3 && viewStart===0')
+    page.keyboard.press('h')
     assert page.evaluate('span===6')
     page.mouse.move(x(.5), y)
     page.mouse.wheel(0, -100)
