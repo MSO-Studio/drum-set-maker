@@ -86,6 +86,40 @@ with sync_playwright() as playwright:
     page.click('#stop')
     page.click('#rangeOnly')
     assert page.is_disabled('#listen')
+    # Space suppresses browser scroll and the previously focused button.
+    page.evaluate('document.activeElement.blur()')
+    before = page.evaluate('scrollY')
+    page.keyboard.press('Space')
+    page.wait_for_timeout(350)
+    assert page.evaluate('scrollY') == before
+    assert page.evaluate("!playing && $('status').textContent.includes('範囲 OFF')")
+    page.click('#rangeOnly')
+    page.keyboard.down('Space')
+    page.keyboard.down('Space')
+    page.keyboard.up('Space')
+    page.wait_for_function('playing!==null')
+    assert page.evaluate('!rangeOnly && Math.abs(plays.at(-1).duration-12)<.001')
+    page.keyboard.press('Space')
+    assert page.evaluate('!playing && !pendingPlayback')
+    page.click('#rangeOnly')
+    page.evaluate('showRange({start:2,end:2.12})')
+    page.keyboard.press('Space')
+    page.wait_for_function('playing!==null')
+    assert page.evaluate('plays.at(-1).offset===2 && Math.abs(plays.at(-1).duration-.12)<.001')
+    page.wait_for_function('playing===null')
+    page.keyboard.press('Space')
+    page.wait_for_function('playing!==null')
+    page.keyboard.press('Space')
+    page.keyboard.press('Escape')
+    # A second press during loading must cancel even a delayed audio request.
+    page.evaluate("""()=>{
+      window.delayRead=new Promise(resolve=>window.finishRead=resolve)
+      play({arrayBuffer:()=>delayRead})
+    }""")
+    page.wait_for_function('pendingPlayback')
+    page.keyboard.press('Space')
+    assert page.evaluate('!pendingPlayback && !playing')
+    page.evaluate("finishRead(new ArrayBuffer(0))")
     # Reverse drag and fine adjustment of the right boundary.
     draw(1.5/12, .97/12)
     assert page.evaluate('Math.abs(selection.start-.97)<.002 && Math.abs(selection.end-1.5)<.002')
@@ -135,6 +169,36 @@ with sync_playwright() as playwright:
     assert page.evaluate('!active[1] && !results[1].length')
     page.click('#demo')
     page.wait_for_function('!busy && !manual.length')
+    # Mask high-frequency spill and a competing snare without rereading the library.
+    page.evaluate("""()=>{
+      const kick=testHit(0,0),snare=testHit(1,0)
+      const data=kick.map((v,i)=>v+snare[i]*4)
+      setReference({name:'mix.wav',data},data)
+      assignRange(0,{start:0,end:1})
+    }""")
+    kick = cards.first
+    assert kick.locator('.path').inner_text() == 'Kick_6.wav'
+    assert page.evaluate('results[0][0].score>80')
+    kick.get_by_text('▶ 低域試聴').click()
+    page.wait_for_function('playing!==null')
+    page.keyboard.press('Space')
+    assert page.evaluate('!playing')
+    kick.get_by_text('低域比較 ON').click()
+    assert page.evaluate('!focusKick && !results[0].length')
+    kick.get_by_text('低域比較 OFF').click()
+    assert kick.locator('.path').inner_text() == 'Kick_6.wav'
+    kick.locator('.actions button').nth(1).click()
+    page.wait_for_function('playing!==null')
+    page.keyboard.press('Space')
+    assert page.evaluate('!playing')
+    page.evaluate("""()=>{
+      const data=testHit(3,0)
+      setReference({name:'hat.wav',data},data)
+      assignRange(0,{start:0,end:1})
+    }""")
+    assert '低域不足' in kick.inner_text()
+    page.click('#demo')
+    page.wait_for_function('library.length===36 && !busy')
     # A large bin must be limited by similarity, near-duplicate removal and a hard cap.
     counts = page.evaluate("""()=>{
       const b=library.find(b=>b.file.name==='Snare_6.wav')

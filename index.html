@@ -100,7 +100,9 @@ article.vacant{display:flex;flex-direction:column;padding:13px 15px}
 .vacant .slot{display:flex;align-items:center;justify-content:center;flex:1;margin:10px 0 0;min-height:53px;padding:6px;border:1px dashed #384048;background:#16191d}
 .vacant .empty{height:auto}
 .vacant .useRange{padding:7px 13px}
-.rangeLine{margin-top:10px;gap:5px}
+.rangeLine,.kickControls{margin-top:10px;gap:5px}
+.kickControls button{flex:1;font-size:12px;padding:6px}
+.kickControls [aria-pressed=true]{color:var(--lime);background:#242e1a;border-color:#708c4d}
 .rangeLine button{padding:5px 8px}
 .rangeLink{color:var(--c);overflow-wrap:anywhere}
 .empty button{color:var(--c);border-color:#434950}
@@ -166,7 +168,7 @@ body.selected .empty:has(.useRange) .hint{display:none}
   <div class="row tools">
    <div class="row" id="playback">
     <button id="toStart" title="カーソルを音源の先頭へ" aria-label="先頭へ"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2h2v12H2zm12 0v12L5 8z"/></svg></button>
-    <button id="listen" class="primary" disabled>▶ 選択再生</button>
+    <button id="listen" aria-keyshortcuts="Space" title="スペースで再生・停止" class="primary" disabled>▶ 選択再生</button>
     <button id="rangeOnly" aria-pressed="true" title="選択範囲だけ再生するかを切り替え（L）"><span>範囲 ON</span><kbd>L</kbd></button>
    </div>
    <output id="cursorTime" title="カーソル位置">0:00.000</output>
@@ -178,15 +180,16 @@ body.selected .empty:has(.useRange) .hint{display:none}
   </div>
  </div>
 </section>
-<div class="row resultsHead"><h2>候補サンプル</h2><small>各パート最大12件</small><div id="status" role="status"></div><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop">■ 停止</button></div>
+<div class="row resultsHead"><h2>候補サンプル</h2><small>各パート最大12件</small><div id="status" role="status"></div><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop" title="スペースで停止">■ 停止</button></div>
 <div id="grid"></div>
 <dialog id="info"><h2>使い方</h2>
 <p>① 上の検索フォルダから単音を読み込み、お手本をドロップします。前回の解析結果はこのブラウザに保存されます。「差分更新」で変更を反映できます。デモは合成音で両方を置き換えます。</p>
 <p>② 波形を横にドラッグして1打分を選びます。クリックでオレンジのカーソルだけを移動し、ダブルクリックでその位置の打点を選びます。左右の端で微調整、Esc で範囲を解除できます。</p>
 <p>③ 色の付いた範囲か「選択範囲をドラッグ」をパートへドロップ。狭い範囲では下のボタンを使うと便利です。空き枠の「選択範囲を使用」でも割り当てられます。原音と候補を聴き比べ、矢印で切り替えます。</p>
-<p>L キーか「範囲」ボタンで再生方法を切り替えます。ON は選択範囲だけ、OFF はカーソルから音源の最後まで再生します。左端のボタンでカーソルを先頭に戻せます。</p>
+<p>スペースで再生・停止できます。候補や調整後の音もスペースで止められます。L キーか「範囲」ボタンで再生方法を切り替えます。ON は選択範囲だけ、OFF はカーソルから音源の最後まで再生します。左端のボタンでカーソルを先頭に戻せます。</p>
 <p>ホイールはマウス位置、G（拡大）と H（縮小）は選択範囲を中心にズームします。下の小さな波形をドラッグすると表示位置が動きます。</p>
 <p>「自動判定」は8打点以上でステム解析、それ未満で個別比較を行います。手動で指定したパートは優先されます。パートの × で手動指定を外せます。お手本を変更するとすべての指定がリセットされます。</p>
+<p>Kick の「低域比較」は25〜155 Hzを中心に比較します。低域試聴で原音の低い成分を確認できます。アタックの音色を含めて探すときは OFF にしてください。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。「調整」で近似試聴できます。候補名をクリックすると相対パスをコピーします。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
 </main>
@@ -416,7 +419,7 @@ function profile(group){
  const target=center(kept)
  const representative=kept.reduce((a,b)=>distance(target,b)+.19*b.bleed<distance(target,a)+.19*a.bleed?b:a)
  const complete=kept.filter(h=>!h.clipped)
- return {...representative,...target,stem:true,used:kept.length,total:group.length,
+ return {...representative,...target,stem:true,members:kept,used:kept.length,total:group.length,
   curve:envelopeTimes.map((_,i)=>median(kept.map(h=>h.curve[i]))),
   tone:median(kept.map(h=>h.tone)),attack:median(kept.map(h=>h.attack)),
   tail:median((complete.length?complete:kept).map(h=>h.tail)),uncertain:!complete.length}
@@ -454,6 +457,114 @@ $('mode').onchange=()=>{
  if(!stem&&!manualMode())selectHit(+$('hit').value)
  statusText('')
 }
+// Kick body comparison. Match the same bass band on both spectra so older
+// library indexes work without opening thousands of sample files again.
+const kickBand=[25,155]
+const kickMask=Float32Array.from({length:60},(_,i)=>{
+ const f=20*2**(i/6)
+ return 1/Math.sqrt((1+(kickBand[0]/f)**8)*(1+(f/kickBand[1])**8))
+})
+const bassProfiles=new WeakMap()
+function bassProfile(h){
+ if(bassProfiles.has(h))return bassProfiles.get(h)
+ const bands=h.bands.map((v,i)=>v*kickMask[i])
+ let power=0,peak=0
+ for(let i=0;i<bands.length;i++){
+  power+=bands[i]**2
+  if(bands[i]>bands[peak])peak=i
+ }
+ // Don't amplify tiny bass leakage from hats and unrelated samples.
+ let result=null
+ if(power>=.015){
+  const norm=Math.sqrt(power)
+  let sum=0,weighted=0
+  for(let i=0;i<bands.length;i++){
+   bands[i]/=norm
+   if(Math.abs(i-peak)<=2){
+    sum+=bands[i]**2
+    weighted+=i*bands[i]**2
+   }
+  }
+  result={...h,bands,peak:20*2**(weighted/sum/6),tone:bands[peak]**2}
+ }
+ bassProfiles.set(h,result)
+ return result
+}
+// Fourth-order Butterworth high/low passes for reference timing and audition.
+// Filter a copy only, leaving the original and the selection untouched.
+function kickAudio(h){
+ const x=ref.data.slice(Math.round(h.start*rate),Math.round(h.end*rate))
+ for(const [index,cutoff] of kickBand.entries()){
+  const w=2*Math.PI*cutoff/rate,c=Math.cos(w)
+  for(const q of [.5411961,1.306563]){
+   const alpha=Math.sin(w)/(2*q),den=1+alpha
+   const b0=(index?1-c:1+c)/(2*den),b1=(index?2:-2)*b0
+   const a1=-2*c/den,a2=(1-alpha)/den
+   let z1=0,z2=0
+   for(let i=0;i<x.length;i++){
+    const v=x[i],y=b0*v+z1
+    z1=b1*v-a1*y+z2
+    z2=b0*v-a2*y
+    x[i]=y
+   }
+  }
+ }
+ return x
+}
+function kickHit(h){
+ const x=kickAudio(h)
+ let env
+ try{env=envelope(x)}catch{return null}
+ // A cymbal may start before the kick. Find the attack in the filtered
+ // signal, then apply the same spectral mask used for library candidates.
+ const start=env.findIndex(v=>v>.035)
+ const raw=ref.data.subarray(Math.round(h.start*rate),Math.round(h.end*rate))
+ const body=describe(raw,env,start,env.length,'')
+ return bassProfile({...body,cat:0,curve:contour(env.subarray(start),body.end-body.start)})
+}
+const focusedRefs=new WeakMap()
+function focusedReference(h){
+ if(focusedRefs.has(h))return focusedRefs.get(h)
+ const parts=(h.members||[h]).map(kickHit).filter(Boolean)
+ // Keep the original time coordinates and stem grouping for playback.
+ const target=parts.length?{...h,...center(parts),
+  peak:median(parts.map(t=>t.peak)),tone:median(parts.map(t=>t.tone)),
+  attack:median(parts.map(t=>t.attack)),tail:median(parts.map(t=>t.tail)),
+  curve:envelopeTimes.map((_,i)=>median(parts.map(t=>t.curve[i])))}:null
+ focusedRefs.set(h,target)
+ return target
+}
+let focusKick=true
+function kickControls(card,h){
+ const line=document.createElement('div')
+ line.className='row kickControls'
+ const toggle=document.createElement('button')
+ toggle.textContent='低域比較 '+(focusKick?'ON':'OFF')
+ toggle.setAttribute('aria-pressed',String(focusKick))
+ toggle.title='キックの比較帯域を切り替えます'
+ toggle.onclick=()=>{
+  stop()
+  focusKick=!focusKick
+  rank(0)
+  statusText('Kick · '+results[0].length+' 件の候補')
+ }
+ line.append(toggle)
+ if(focusKick){
+  if(focusedReference(h)){
+   const listen=document.createElement('button')
+   listen.textContent='▶ 低域試聴'
+   listen.title='原音の '+kickBand.join('–')+' Hz を試聴'
+   listen.onclick=()=>play({data:kickAudio(h)})
+   line.append(listen)
+  }else{
+   const note=document.createElement('small')
+   note.textContent='低域不足 · 通常比較'
+   line.append(note)
+  }
+ }
+ card.append(line)
+}
+
 function compare(a,b){
  const adjustment=suitability(a,b)
  const w=weights[a.cat]
@@ -485,7 +596,14 @@ function init(){
  }
  return audio.resume()
 }
-function stop(){$('playhead').hidden=true;++playId;if(playing)playing.stop();playing=null}
+let pendingPlayback=false
+function stop(){
+ ++playId
+ pendingPlayback=false
+ $('playhead').hidden=true
+ if(playing)playing.stop()
+ playing=null
+}
 $('stop').onclick=stop
 const decoder=new OfflineAudioContext(1,1,rate)
 async function decode(file){
@@ -512,6 +630,7 @@ async function resolveSample(file){
 async function play(file,part,m){
  stop()
  const id=playId
+ pendingPlayback=true
  try{
   const ready=init()
   file=await resolveSample(file)
@@ -544,9 +663,18 @@ async function play(file,part,m){
   gain.gain.linearRampToValueAtTime(level,t+Math.min(attack,end*.5))
   gain.gain.setValueAtTime(level,t+Math.max(end*.5,end-(m?.ratio<.8?end*.55:.006)))
   gain.gain.linearRampToValueAtTime(0,t+end)
+  src.onended=()=>{
+   if(id!==playId)return
+   playing=null
+   $('playhead').hidden=true
+  }
   src.connect(gain).connect(master);src.start(t,offset);src.stop(t+end);playing=src
   if(file===ref?.file)followPlayhead(id,offset,limit,t)
- }catch(e){statusText('試聴できませんでした。'+e.message)}
+ }catch(e){
+  if(id===playId)statusText('試聴できませんでした。'+e.message)
+ }finally{
+  if(id===playId)pendingPlayback=false
+ }
 }
 function waveform(canvas,x,color){
  const ctx=canvas.getContext('2d'),w=canvas.width=720,h=canvas.height=112
@@ -644,8 +772,10 @@ function setCursor(t){
  cursorTime=clamp(t,0,Math.max(0,ref.duration-1/rate))
  drawCursor()
 }
+const needRange='範囲を選ぶか、L キーで範囲 OFF にするとカーソルから再生できます'
 function updatePlayback(){
  $('listen').disabled=rangeOnly&&!selection
+ if(!$('listen').disabled&&$('status').textContent===needRange)statusText('')
 }
 function togglePlaybackMode(){
  rangeOnly=!rangeOnly
@@ -723,9 +853,20 @@ timeline.addEventListener('wheel',e=>{
  if(e.deltaY)zoom(e.deltaY<0?1/1.5:1.5,fractionAt(timeline,e))
 },{passive:false})
 document.addEventListener('keydown',e=>{
- if(!ref||$('info').open||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
+ if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
+ if(e.target.isContentEditable||e.target.matches('textarea,input:not([type=range])'))return
+ if(e.code==='Space'||e.key===' '){
+  // Prevent browser scroll and activation of the previously clicked button.
+  if($('info').open&&!playing&&!pendingPlayback)return
+  e.preventDefault()
+  if(e.repeat)return
+  if(playing||pendingPlayback)stop()
+  else if(ref)listen()
+  else statusText('先にお手本の音源を読み込んでください')
+  return
+ }
+ if(!ref||$('info').open)return
  if(e.key==='Escape'&&!dragged&&!pointer)showRange(null)
- if(e.target.matches('textarea,input:not([type=range]),[contenteditable=true]'))return
  const key=e.key.toLowerCase()
  if(key==='l'){
   e.preventDefault()
@@ -916,10 +1057,12 @@ $('category').onchange=()=>{
  updateOptions();selectHit(i);rank(old)
 }
 $('hit').onchange=e=>selectHit(+e.target.value)
-$('listen').onclick=()=>{
+function listen(){
  const part=rangeOnly?selection:{start:cursorTime,end:ref.duration}
  if(part)play(ref.file,part)
+ else statusText(needRange)
 }
+$('listen').onclick=listen
 $('full').onclick=()=>play(ref.file)
 function rankAll(){names.forEach((_,i)=>rank(i))}
 const maxCandidates=12
@@ -937,7 +1080,9 @@ function shortlist(matches){
  return kept
 }
 function rank(i){
- const a=manual[i]||active[i]
+ const raw=manual[i]||active[i]
+ const body=i===0&&focusKick&&raw?focusedReference(raw):null
+ const a=body||raw
  positions[i]=0
  results[i]=[]
  if(a){
@@ -945,8 +1090,9 @@ function rank(i){
    sampleInfo(b)
    const related=family[b.slot]===a.cat||b.cat===a.cat
    // Rescue very close sounds whose file name or inferred family was misleading.
-   if(!related&&distance(a,b)>.13)continue
-   const match=compare(a,b)
+   const sample=body?bassProfile(b):b
+   if(!sample||(!related&&distance(a,sample)>.13))continue
+   const match=compare(a,sample)
    if(match.score>=(related?48:67))results[i].push(match)
   }
   results[i]=shortlist(results[i])
@@ -1006,6 +1152,7 @@ function render(i){
   line.lastChild.onclick=()=>{stop();manual[i]=null;rank(i);statusText(names[i]+' の手動指定を外しました')}
   card.append(line)
  }
+ if(i===0&&a)kickControls(card,a)
  if(!m)return
  const b=m.b,path=card.querySelector('.path')
  path.textContent=b.file.name;path.title=b.path+' （クリックでコピー）'
@@ -1016,7 +1163,7 @@ function render(i){
  const hints=[]
  if(m.st)hints.push('↕ Tune '+(m.st>0?'+':'')+m.st+' 半音')
  if(Math.abs(m.fade)>.008)hints.push('◿ Attack '+(m.fade>0?'+'+Math.round(m.fade*1000)+' ms':'短く（手動）'))
- if(m.ratio<.8||m.ratio>1.25)hints.push('◿ Decay '+Math.round(a.tail*1000)+' msへ'+(m.ratio>1?'延長（手動）':'短縮'))
+ if(m.ratio<.8||m.ratio>1.25)hints.push('◿ Decay '+Math.round(m.ratio*b.tail/m.speed*1000)+' msへ'+(m.ratio>1?'延長（手動）':'短縮'))
  tuned.disabled=!m.st&&m.ratio>=.8&&m.fade<=.008
  const guide=document.createElement('div');guide.className='guide'
  guide.textContent=(manual[i]?'':'原音 '+a.start.toFixed(2)+'s　')+(hints.join('　')||'✓ 調整不要の目安')
