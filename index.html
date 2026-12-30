@@ -114,6 +114,9 @@ kbd{font:11px monospace;color:#b7c0cd;border:1px solid #434951;border-radius:4px
 .resultsHead{margin:16px 0 12px;flex-wrap:wrap}
 #status{font-size:12px;color:var(--lime);margin-left:10px}
 #status:empty{display:none}
+.textureLine{margin-top:9px;justify-content:space-between;flex-wrap:wrap;gap:5px}
+.textureLine button{padding:5px 9px;font-size:12px;color:var(--c)}
+#matchMode{color:var(--lime)}
 #kits{max-width:min(100%,300px);color:var(--lime)}
 .capture{display:block;color:var(--c);margin-top:4px;font:12px monospace}
 body.assigning article{border-style:dashed;border-color:var(--c)}
@@ -205,7 +208,7 @@ body.selected .empty:has(.useRange) .hint{display:none}
   </div>
  </div>
 </section>
-<div class="row resultsHead"><h2>候補サンプル</h2><small>各パート最大12件</small><select id="kits" aria-label="検索対象キット" hidden></select><div id="status" role="status"></div><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop" title="スペースで停止">■ 停止</button></div>
+<div class="row resultsHead"><h2>候補サンプル</h2><small>各パート最大12件</small><select id="matchMode" aria-label="音色の比較方法" title="質感優先では、打撃音から余韻までの音色の変化を比較します"><option value="texture">質感優先</option><option value="classic">従来の比較</option></select><select id="kits" aria-label="検索対象キット" hidden></select><div id="status" role="status"></div><span class="push" data-icon="volume"></span><input id="volume" aria-label="音量" type="range" min="0" max="1" step=".01" value=".65"><button id="stop" title="スペースで停止">■ 停止</button></div>
 <div id="grid"></div>
 <dialog id="paths" aria-labelledby="pathsTitle">
  <div class="row"><span class="green" data-icon="folder"></span><h2 id="pathsTitle">検索パスの管理</h2><small id="pathTotal" class="push"></small></div>
@@ -228,6 +231,7 @@ body.selected .empty:has(.useRange) .hint{display:none}
 <p>ホイールはマウス位置、G（拡大）と H（縮小）は選択範囲を中心にズームします。下の小さな波形をドラッグすると表示位置が動きます。</p>
 <p>「自動判定」は8打点以上でステム解析、それ未満で個別比較を行います。手動で指定したパートは優先されます。パートの × で手動指定を外せます。お手本を変更するとすべての指定がリセットされます。</p>
 <p>Drum Collector で収録した WAV は音源名・キット名・ノート・ベロシティ付きで表示します。候補欄のメニューでキットを絞り込めます。</p>
+<p>「質感優先」はアタック、胴鳴り、余韻で音色の変化を比較します。以前のキャッシュに質感データがないときは、有力な候補から最大64件ずつ追加解析します。「許可して比較」「質感を比較」「さらに比較」が表示されたら、そのパートだけ追加で調べられます。以前の順位は「従来の比較」で確認できます。</p>
 <p>Kick の「低域比較」は25〜155 Hzを中心に比較します。低域試聴で原音の低い成分を確認できます。アタックの音色を含めて探すときは OFF にしてください。</p>
 <p>↕ は半音単位のピッチ、◿ は音量エンベロープの目安です。「調整」で近似試聴できます。候補名をクリックすると相対パスをコピーします。点数は相対的な近さで、正解率ではありません。</p>
 <form method="dialog"><button class="primary push">閉じる</button></form></dialog>
@@ -260,18 +264,17 @@ const drawings=[
 '<path d="M6 12Q3 22 10 32l2 11h12l2-11q7-10 4-20M31 18q8-4 14 0 3 9-3 17l-1 8H30l-1-10M6 17q12 6 24 0M32 23q7 2 13-1M11 20v6m13-6v6"/><ellipse cx="18" cy="12" rx="12" ry="4"/>']
 // Fixed sample rate keeps frequency bins and timing comparable across files.
 const rate=24000, N=2048
-function spectrum(x,start){
- const re=new Float64Array(N), im=new Float64Array(N)
- for(let i=0;i<N;i++)re[i]=(x[start+i]||0)*Math.sin(Math.PI*i/N)
- for(let i=1,j=0;i<N;i++){
-  let b=N>>1
+function fft(re,im){
+ const n=re.length
+ for(let i=1,j=0;i<n;i++){
+  let b=n>>1
   while(j&b){j^=b;b>>=1}
   j^=b
   if(i<j)[re[i],re[j]]=[re[j],re[i]]
  }
- for(let len=2;len<=N;len*=2){
+ for(let len=2;len<=n;len*=2){
   const a=Math.cos(-2*Math.PI/len),b=Math.sin(-2*Math.PI/len)
-  for(let i=0;i<N;i+=len){
+  for(let i=0;i<n;i+=len){
    let c=1,s=0
    for(let j=i;j<i+len/2;j++){
     const k=j+len/2,u=c*re[k]-s*im[k],v=s*re[k]+c*im[k]
@@ -280,6 +283,11 @@ function spectrum(x,start){
    }
   }
  }
+}
+function spectrum(x,start){
+ const re=new Float64Array(N), im=new Float64Array(N)
+ for(let i=0;i<N;i++)re[i]=(x[start+i]||0)*Math.sin(Math.PI*i/N)
+ fft(re,im)
  const bands=new Float32Array(60)
  let sum=0,max=0,peak=0,bright=0,low=0
  for(let i=2;i<N/2;i++){
@@ -292,6 +300,177 @@ function spectrum(x,start){
   bands[k]+=power*(1-pos+k);bands[k+1]+=power*(pos-k)
  }
  return {bands:bands.map(v=>Math.sqrt(v/(sum||1))),peak,bright:bright/sum,low:low/sum,tone:max/sum}
+}
+// Compare the changing colour of a hit, not just its initial FFT. All offsets
+// refer to 24 kHz mono audio. Short frames preserve the transient; longer
+// frames resolve low fundamentals and reveal ringing in the decay.
+const stages=[
+ {ms:0,   n:256,  frames:1},
+ {ms:10,  n:1024, frames:1},
+ {ms:48,  n:2048, frames:1},
+ {ms:126, n:2048, frames:2},
+ {ms:300, n:2048, frames:4}
+]
+const stageWeights=[
+ [ .24,.26,.28,.17,.05 ], // kick
+ [ .23,.22,.23,.23,.09 ], // snare
+ [ .16,.23,.28,.22,.11 ],
+ [ .23,.27,.23,.19,.08 ],
+ [ .13,.20,.23,.24,.20 ],
+ [ .25,.25,.23,.18,.09 ]
+]
+const colourBins=18
+// Half-octave filters with soft boundaries, leaving room for pitch variation.
+function colourBand(hz){
+ return Math.max(0,Math.min(colourBins-1.001,2*Math.log2(hz/35)))
+}
+function addPower(bands,pos,energy){
+ const lo=Math.floor(pos),f=pos-lo
+ bands[lo]+=energy*(1-f)
+ bands[lo+1]+=energy*f
+}
+function compressPower(bands){
+ let norm=0
+ for(let i=0;i<bands.length;i++){
+  bands[i]=Math.pow(bands[i],.28)
+  norm+=bands[i]*bands[i]
+ }
+ const length=Math.sqrt(norm)||1
+ for(let i=0;i<bands.length;i++)bands[i]/=length
+ return bands
+}
+function textureFrame(x,start,{n,frames,ms}){
+ const offset=start+Math.round(ms*rate/1000)
+ // Keep "not observed" distinct from silence in a short selection.
+ if(x.length-offset<n*.45)return null
+ const power=new Float64Array(n/2),re=new Float64Array(n),im=new Float64Array(n)
+ let energy=0,samples=0
+ for(let j=0;j<frames;j++){
+  const at=offset+j*n,len=Math.min(n,x.length-at)
+  if(len<n*.45)break
+  re.fill(0);im.fill(0)
+  for(let i=0;i<len;i++){
+   const v=x[at+i]
+   energy+=v*v
+   // The first milliseconds contain most of the beater/stick information.
+   re[i]=v*(ms===0?Math.cos(i*Math.PI/(2*len)):Math.sin(Math.PI*i/len))
+  }
+  fft(re,im)
+  for(let k=1;k<n/2;k++)power[k]+=re[k]**2+im[k]**2
+  samples+=len
+ }
+ const bands=new Float32Array(colourBins)
+ let total=0,peak=0,high=0,bins=0,bass=0,bassMoment=0
+ const cut=Math.ceil(800*n/rate)
+ for(let k=1;k<power.length;k++){
+  const p=power[k]
+  total+=p;peak=Math.max(peak,p)
+  if(k>=cut){high+=p;bins++}
+  const hz=k*rate/n
+  if(ms&&hz>=22&&hz<=155){bass+=p;bassMoment+=p*Math.log2(hz)}
+  addPower(bands,colourBand(hz),p)
+ }
+ // Spectral flatness above 800 Hz separates broadband wire/noise from
+ // pitched resonances. Suppress measurements below the noise floor.
+ let logSum=0
+ const mean=high/bins
+ if(high>total*.0001){
+  for(let k=cut;k<power.length;k++)logSum+=Math.log(power[k]/mean+1e-9)
+ }
+ const noise=high>total*.0001?Math.exp(logSum/bins)*Math.min(1,Math.sqrt(10*high/total)):0
+ const level=Math.sqrt(energy/samples)
+ return {bands:compressPower(bands),noise,tone:total?peak/total:0,level,
+  bassPitch:bass?bassMoment/bass:0,bassLevel:total?level*Math.sqrt(bass/total):0}
+}
+function hitTexture(x,onset=0){
+ // Refine the 5 ms envelope grid without moving the user's playback range.
+ const from=Math.round(onset*rate)
+ let peak=0,start=from
+ for(let j=from;j<Math.min(x.length,from+960);j++)peak=Math.max(peak,Math.abs(x[j]))
+ while(start<from+120&&start<x.length&&Math.abs(x[start])<.075*peak)start++
+ const frames=stages.map(stage=>textureFrame(x,start,stage))
+ const max=Math.max(1e-9,...frames.map(f=>f?.level||0))
+ const bassMax=Math.max(1e-9,...frames.map(f=>f?.bassLevel||0))
+ for(const f of frames)if(f){
+  f.level=Math.sqrt(f.level/max)
+  f.bassLevel=Math.sqrt(f.bassLevel/bassMax)
+ }
+ return frames
+}
+const referenceTextures=new WeakMap()
+function referenceTexture(h){
+ if(referenceTextures.has(h))return referenceTextures.get(h)
+ const members=h.members||[h]
+ // Use up to seven of the cleaner strikes in a separated stem.
+ const profiles=members.slice(0,7).map(m=>hitTexture(
+  ref.data.subarray(Math.round(m.start*rate),Math.round(m.end*rate)),m.onset||0))
+ const frames=profiles.length===1?profiles[0]:stages.map((_,i)=>{
+  const group=profiles.map(p=>p[i]).filter(Boolean)
+  if(group.length*2<profiles.length)return null
+  const bands=Float32Array.from({length:colourBins},(_,k)=>median(group.map(f=>f.bands[k])))
+  const norm=Math.hypot(...bands)||1
+  const result={bands:bands.map(v=>v/norm)}
+  for(const key of ['noise','tone','level','bassPitch','bassLevel'])result[key]=median(group.map(f=>f[key]))
+  return result
+ })
+ referenceTextures.set(h,frames)
+ return frames
+}
+// Compare cumulative band energy so a small shift between neighbouring
+// filters costs much less than moving from bass to metallic overtones.
+// The proposed Tune offset spans at most one half-octave filter.
+function colourGap(a,b,st=0){
+ let balance=0,raw=0,tuned=0,local=0
+ const shift=st/6
+ for(let k=0;k<colourBins;k++){
+  balance+=a[k]**2-b[k]**2
+  local+=(a[k]-b[k])**2
+  if(k===colourBins-1)break
+  raw+=Math.abs(balance)
+  tuned+=Math.abs(balance+shift*(shift>0?b[k]:b[k+1])**2)
+ }
+ const travel=Math.min(raw,tuned+.1*Math.abs(shift))
+ return .16*Math.sqrt(local/2)+.84*Math.min(1,travel/4)
+}
+// Cheap, untransposed spectral envelope for the first pass, including v1 caches.
+const coarseColours=new WeakMap()
+function coarseColour(h){
+ if(!coarseColours.has(h)){
+  const bands=new Float32Array(colourBins)
+  for(let i=0;i<h.bands.length;i++)addPower(bands,colourBand(20*2**(i/6)),h.bands[i]**2)
+  coarseColours.set(h,compressPower(bands))
+ }
+ return coarseColours.get(h)
+}
+function textureGap(a,b,cat,st=0){
+ let total=0,weight=0
+ for(let i=0;i<stages.length;i++){
+  const x=a[i],y=b[i]
+  if(!x)continue
+  const level=Math.abs(x.level-(y?.level||0))
+  const audible=Math.min(1,2.7*Math.min(x.level,y?.level||0))
+  const w=stageWeights[cat][i]
+  const colour=audible?colourGap(x.bands,y.bands,st):0
+  const noise=audible?Math.abs(x.noise-y.noise):0
+  const ring=audible?Math.abs(x.tone-y.tone):0
+  total+=w*(.36*level+audible*(.78*colour+.22*noise+.15*ring))
+  weight+=w
+ }
+ return weight?total/weight:0
+}
+// Track bass pitch and decay even when a simultaneous hit masks the click.
+function bassGap(a,b,st){
+ let cost=0,weight=0
+ for(let i=1;i<stages.length;i++){
+  const x=a[i],y=b[i]
+  if(!x)continue
+  const level=y?.bassLevel||0
+  const pitch=level?Math.min(1,Math.abs(x.bassPitch-y.bassPitch-st/12)):0
+  const w=stageWeights[0][i]
+  cost+=w*(.42*Math.abs(x.bassLevel-level)+.58*Math.min(x.bassLevel,level)*pitch)
+  weight+=w
+ }
+ return weight?cost/weight:0
 }
 const patterns=[/kick|bass[ _-]?drum|\bbd\d*\b|バスドラ|キック/,/snare|\bsd\d*\b|スネア/,/tom|タム/,/hat|\b[oc]?hh\d*\b|ハット/,/cym|ride|crash|splash|china|シンバル/,/perc|clap|bongo|conga|cowbell|shaker|rim|tamb|clave|woodblock|パーカッション/]
 function namedSlot(text){
@@ -687,10 +866,10 @@ async function decode(file){
  }
  return mono
 }
-async function resolveSample(file){
+async function resolveSample(file,ask=true){
  if(!file.cached)return file
  let dir=file.root
- if(await dir.requestPermission({mode:'read'})!=='granted')throw Error('フォルダの読み取りを許可してください')
+ if(ask&&await dir.requestPermission({mode:'read'})!=='granted')throw Error('フォルダの読み取りを許可してください')
  try{
   for(const folder of file.folders)dir=await dir.getDirectoryHandle(folder)
   const sample=await (await dir.getFileHandle(file.name)).getFile()
@@ -1024,12 +1203,16 @@ function assignRange(i,range){
  const h=describe(x,env,first,env.length,'')
  h.curve=contour(env.subarray(first),h.end-h.start)
  h.slot=i;h.cat=family[i]
+ h.onset=h.start
+ // A user cut through an audible decay is not the natural end of the sample.
+ h.trimmed=range.end<ref.duration&&Math.max(...env.slice(-2))>.12
  h.start=range.start;h.end=range.end
  stop()
  manual[i]=h
  rank(i)
  const count=results[i].length
- statusText(names[i]+' に割り当てました　·　'+(!library.length?'検索フォルダを選んでください':count?count+' 件の候補':'近い候補がありません'))
+ const summary=!library.length?'検索フォルダを選んでください':textureJobs[i]?.running?'':count?count+' 件の候補':'近い候補がありません'
+ statusText(names[i]+' に割り当てました'+(summary?'　·　'+summary:''))
 }
 // Keep the lower rows reachable when the reference and all 12 cards don't fit.
 let scrollFrame=0,scrollSpeed=0
@@ -1143,34 +1326,168 @@ function shortlist(matches){
  for(const match of matches){
   if(kept.length===maxCandidates||match.score<matches[0].score-28)break
   const b=match.b
-  const duplicate=kept.some(({b:other})=>
+  const duplicate=kept.some(({b:other,frames})=>
    Math.abs(other.attack-b.attack)<.006&&Math.abs(other.tail-b.tail)<.04*b.tail&&
-   distance(b,other)<.0015&&b.curve.every((v,j)=>Math.abs(v-other.curve[j])<.05))
+   distance(b,other)<.0015&&(!frames||!match.frames||textureGap(match.frames,frames,b.cat)<.035)&&
+   b.curve.every((v,j)=>Math.abs(v-other.curve[j])<.05))
   if(!duplicate)kept.push(match)
  }
  return kept
 }
+const textureJobs=[],textureBatch=64
+$('matchMode').onchange=()=>{stop();rankAll()}
+function qualityResults(job){
+ const ranked=[]
+ for(const item of job.pool){
+  const {match,sample,shape,related}=item
+  const frames=sample.texture
+  if(!frames&&!job.selected.has(item))continue
+  let cost=item.rough
+  if(frames){
+   const detail=textureGap(job.target,frames,job.cat,match.st)
+   const full=.48*match.cost+.18*shape+.99*detail
+   const bass=job.mix<1 ? .75*match.cost+.25*bassGap(job.target,frames,match.st) : 0
+   cost=job.mix*full+(1-job.mix)*bass
+  }
+  const score=Math.round(100*Math.exp(-1.8*cost))
+  if(score>=(related?48:67))ranked.push({...match,cost,score,frames})
+ }
+ return shortlist(ranked)
+}
+function extendPool(job){
+ let remaining=textureBatch
+ for(const item of job.pool){
+  if(item.sample.texture||job.selected.has(item))continue
+  job.selected.add(item)
+  if(!--remaining)break
+ }
+}
+function missingTextures(job){
+ return [...job.selected].filter(item=>!item.sample.texture)
+}
 function rank(i){
  const raw=manual[i]||active[i]
  const body=i===0&&focusKick&&raw?focusedReference(raw):null
- const a=body||raw
+ const quality=$('matchMode').value==='texture'
+ const base=body||raw
+ const a=quality&&raw?.trimmed?{...base,uncertain:true}:base
  positions[i]=0
  results[i]=[]
+ textureJobs[i]=null
  if(a){
   const kit=$('kits').value
+  // Preserve kick isolation if a simultaneous snare or hat dominates.
+  const bassShare=body?raw.bands.reduce((sum,v,k)=>sum+(v*kickMask[k])**2,0):1
+  const mix=Math.min(1,Math.max(0,(bassShare-.25)/.45))
+  const pool=[]
   for(const b of library){
    sampleInfo(b)
    if(kit&&(!b.capture||kit!=='*'&&captureLabel(b.capture)!==kit))continue
    const related=family[b.slot]===a.cat||b.cat===a.cat
-   // Rescue very close sounds whose file name or inferred family was misleading.
    const sample=body?bassProfile(b):b
    if(!sample||(!related&&distance(a,sample)>.13))continue
    const match=compare(a,sample)
-   if(match.score>=(related?48:67))results[i].push(match)
+   if(!quality){
+    if(match.score>=(related?48:67))results[i].push(match)
+    continue
+   }
+   // Admit a wider pool before imposing the score threshold and the 12-hit cap.
+   if(match.score<(related?30:52))continue
+   const shape=colourGap(coarseColour(raw),coarseColour(b),match.st)
+   const rough=match.cost+mix*(.38*shape-.25*match.cost)
+   pool.push({match,sample:b,shape,related,rough})
   }
-  results[i]=shortlist(results[i])
+  if(pool.length){
+   pool.sort((p,q)=>p.rough-q.rough)
+   const job={pool,selected:new Set(pool.slice(0,textureBatch)),target:referenceTexture(raw),cat:a.cat,mix}
+   textureJobs[i]=job
+   results[i]=qualityResults(job)
+   if((manual[i]||hits.length===1)&&missingTextures(job).length)loadTextures(i,job,false)
+  }else results[i]=shortlist(results[i])
  }
  render(i)
+}
+// A v1 feature row is still valid. Fill in only the missing time slices for
+// the best candidates. Never ask for permission from an automatic search.
+async function loadTextures(i,job,ask){
+ const current=()=>textureJobs[i]===job
+ const pending=missingTextures(job)
+ job.running=true;job.blocked=false;job.failed=0
+ const permissions=new Map(),completed=[]
+ try{
+  for(const {sample:{file}} of pending){
+   if(!file.cached||permissions.has(file.root))continue
+   const op=ask?'requestPermission':'queryPermission'
+   permissions.set(file.root,file.root[op]({mode:'read'}).catch(()=>'denied'))
+  }
+  async function enrich({sample}){
+   try{
+    const {file}=sample
+    if(file.cached&&await permissions.get(file.root)!=='granted'){job.blocked=true;return}
+    if(!current())return
+    const x=await decode(await resolveSample(file,false))
+    if(!current())return
+    completed.push({sample,texture:hitTexture(x,sample.start)})
+   }catch{job.failed++}
+  }
+  for(let k=0;k<pending.length&&current();k+=3){
+   await Promise.all(pending.slice(k,k+3).map(enrich))
+  }
+  if(!current())return
+  for(const {sample,texture} of completed)sample.texture=texture
+  await saveTextures(completed)
+ }finally{
+  if(current()){
+   job.running=false
+   const previous=job.pin
+   results[i]=qualityResults(job)
+   positions[i]=Math.max(0,results[i].findIndex(m=>m.b===previous))
+   render(i)
+  }
+ }
+}
+async function saveTextures(samples){
+ if(!db||busy||!samples.length)return
+ const updated=[]
+ for(const {sample:b} of samples){
+  const root=roots.find(r=>r.id===b.sourceId)
+  const row=root?.rows?.get(b.path)
+  if(!row?.data||!root.handle||row.size!==b.file.size||row.lastModified!==b.file.lastModified)continue
+  row.data.texture=b.texture
+  updated.push(row)
+ }
+ if(!updated.length)return
+ try{await transaction('readwrite',(_,f)=>{for(const row of updated)f.put(row)})}
+ catch{$('storage').textContent='質感の追加データは今回のみ使用します'}
+}
+function textureControls(card,i,m){
+ const job=textureJobs[i]
+ if(!job)return
+ const line=document.createElement('div')
+ line.className='row textureLine'
+ const note=document.createElement('small')
+ const missing=missingTextures(job).length
+ const more=job.pool.some(p=>!p.sample.texture&&!job.selected.has(p))
+ const count=job.pool.reduce((n,p)=>n+!!p.sample.texture,0)
+ note.textContent=job.running?'質感を比較中…':job.blocked?'読み取り許可が必要です':
+  job.failed?job.failed+' 件は読込不可':(m&&!m.frames)||!count?'簡易比較':
+  (job.mix<.5?'低域の質感':'質感比較')+' · '+count+' 件'
+ note.title='アタック・胴鳴り・余韻の帯域バランスとノイズ感を比較。簡易比較は保存済みの初期スペクトルを使用します。'
+ line.append(note)
+ if(!job.running&&(more||missing)){
+  const button=document.createElement('button')
+  button.textContent=job.blocked?'許可して比較':job.failed?'再試行':missing?'質感を比較':'さらに比較'
+  button.title='保存済みの候補から最大 '+textureBatch+' 件の音色を追加解析します'
+  button.onclick=()=>{
+   stop()
+   if(!missing)extendPool(job)
+   job.pin=null
+   loadTextures(i,job,true)
+   render(i)
+  }
+  line.append(button)
+ }
+ card.append(line)
 }
 function render(i){
  const card=$('grid').children[i],list=results[i],index=positions[i],m=list[index],a=manual[i]||active[i]
@@ -1183,7 +1500,11 @@ function render(i){
  <div class="row actions"><button>▶ 原音</button><button>▶ 候補</button><button>${icon('tune')} 調整</button></div>`
  card.querySelectorAll('nav button').forEach((btn,j)=>{
   btn.disabled=list.length<2
-  btn.onclick=()=>{stop();positions[i]=(index+(j?1:-1)+list.length)%list.length;render(i)}
+  btn.onclick=()=>{
+   stop();positions[i]=(index+(j?1:-1)+list.length)%list.length
+   if(textureJobs[i]?.running)textureJobs[i].pin=list[positions[i]].b
+   render(i)
+  }
  })
  const [original,candidate,tuned]=card.querySelectorAll('.actions button')
  original.disabled=!a;candidate.disabled=tuned.disabled=!m
@@ -1226,6 +1547,7 @@ function render(i){
   card.append(line)
  }
  if(i===0&&a)kickControls(card,a)
+ textureControls(card,i,m)
  if(!m)return
  const b=m.b,path=card.querySelector('.path')
  path.textContent=b.file.name;path.title=b.path+' （クリックでコピー）'
@@ -1249,8 +1571,12 @@ function render(i){
  }
  path.onclick=async()=>{try{await navigator.clipboard.writeText(b.path);statusText('コピーしました　'+b.path)}catch{prompt('相対パス',b.path)}}
  waveform(card.querySelector('canvas'),b.preview,colors[family[i]])
- candidate.onclick=()=>play(b.file,b)
- tuned.onclick=()=>play(b.file,b,m)
+ function audition(adjustment){
+  if(textureJobs[i]?.running)textureJobs[i].pin=b
+  play(b.file,b,adjustment)
+ }
+ candidate.onclick=()=>audition()
+ tuned.onclick=()=>audition(m)
  const hints=[]
  if(m.st)hints.push('↕ Tune '+(m.st>0?'+':'')+m.st+' 半音')
  if(Math.abs(m.fade)>.008)hints.push('◿ Attack '+(m.fade>0?'+'+Math.round(m.fade*1000)+' ms':'短く（手動）'))
@@ -1259,7 +1585,7 @@ function render(i){
  const guide=document.createElement('div');guide.className='guide'
  guide.textContent=(manual[i]?'':'原音 '+a.start.toFixed(2)+'s　')+(hints.join('　')||'✓ 調整不要の目安')
  if(b.slot!==i)guide.textContent+='　別枠候補（'+names[b.slot]+'）'
- if(a.uncertain)guide.textContent+='　余韻は判定保留'
+ if(a.uncertain||(a.trimmed&&$('matchMode').value==='texture'))guide.textContent+='　余韻は判定保留'
  guide.title='Battery 3 調整の目安'
  card.append(guide)
 }
@@ -1591,7 +1917,7 @@ async function analyzeFile(file){
   const k=Math.floor((j-starts[0])*180/(env.length-starts[0]))
   preview[k]=Math.max(preview[k],env[j])
  }
- return {...h,preview}
+ return {...h,preview,texture:hitTexture(x,h.start)}
 }
 function pickPath(){
  if(!direct){$('dir').value='';$('dir').click();return}
