@@ -138,7 +138,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
     page.wait_for_function('playing!==null')
     page.evaluate('stop();window.reads=0')
     page.evaluate('''async ()=>{
-      const kit=rootHandle
+      const kit=roots[0].handle
       const other=await (await navigator.storage.getDirectory()).getDirectoryHandle('other',{create:true})
       await useDirectory(other)
       await useDirectory(kit)
@@ -161,7 +161,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
     assert page.evaluate('reads===2 && library.length===2 && library.every(b=>b.peak>80)')
     assert page.evaluate("transaction('readonly',(_,f)=>f.count())") == 2
     page.evaluate("""async ()=>{
-      const sub=await rootHandle.getDirectoryHandle('nested')
+      const sub=await roots[0].handle.getDirectoryHandle('nested')
       await sub.removeEntry('Kick.wav')
       await sub.removeEntry('Kick2.wav')
     }""")
@@ -170,11 +170,12 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as temp:
     assert page.evaluate('library.length===0')
     assert page.evaluate("transaction('readonly',(_,f)=>f.count())") == 0
     page.once('dialog', lambda dialog: dialog.accept())
+    page.click('#manage')
     page.click('#forget')
     page.wait_for_function('!busy')
     page.reload()
     page.wait_for_function('!busy')
-    assert page.evaluate('!rootHandle')
+    assert page.evaluate('!roots.length')
     assert not errors, errors
     browser.close()
     print('OK')
